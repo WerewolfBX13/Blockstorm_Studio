@@ -1,0 +1,6 @@
+{
+  "name": "Blockstorm Studio",
+  "description": "Offline Snowstorm-compatible particle editor for Blockbench and Minecraft using intuitive presets, flow controls, physics, events, and 3D preview.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

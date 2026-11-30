@@ -1,0 +1,1661 @@
+import React, { useRef, useState, useMemo } from 'react';
+import {
+  ADVANCED_FLOW_MODES,
+  CUSTOM_DIRECTION_FLAGS,
+  CustomDirectionFlag,
+  FLOW_PRESETS,
+  FlowPresetName,
+  LeftSidebarTab,
+  ParticleEventsConfig,
+  ParticleProjectState,
+  PresetCategory,
+} from '../types/particle';
+import { PRESET_DEFINITIONS } from '../engine/presets';
+import { parseSnowstormJson } from '../engine/snowstormImport';
+import {
+  CornerAxisDirection,
+  FourAxisDirection,
+  SixAxisDirection,
+  applyAdvancedFlow,
+  applyPreset,
+  clamp,
+  moveLocator4Axis,
+  moveLocator6Axis,
+  moveLocatorCornerAxis,
+  setUseCustomDirections,
+  toggleCustomDirection,
+  toggleCustomNoRepeat,
+  updateEmissionSetting,
+  updatePhysicsRule,
+} from '../engine/stateRules';
+import {
+  Upload,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpLeft,
+  ArrowUpRight,
+  ArrowDownLeft,
+  ArrowDownRight,
+  Search,
+  X,
+  Layers,
+  Compass,
+} from 'lucide-react';
+
+interface LeftSidebarProps {
+  state: ParticleProjectState;
+  particleLibrary: Record<string, ParticleProjectState>;
+  onChangeState: (updater: (prev: ParticleProjectState) => ParticleProjectState) => void;
+  onRegisterLibraryParticle?: (cfg: ParticleProjectState) => void;
+  recentEvents: string[];
+}
+
+const TABS: { id: LeftSidebarTab; label: string }[] = [
+  { id: 'flow', label: 'Flow' },
+  { id: 'speed', label: 'Speed' },
+  { id: 'physics', label: 'Physics' },
+  { id: 'events', label: 'Events' },
+  { id: 'location', label: 'Location' },
+];
+
+interface NumberSliderProps {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  hint?: string;
+  onChange: (val: number) => void;
+}
+
+const NumberSlider: React.FC<NumberSliderProps> = ({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step,
+  unit = '',
+  hint,
+  onChange,
+}) => (
+  <div className="space-y-1">
+    <div className="flex items-center justify-between gap-2">
+      <label htmlFor={id} className="text-xs font-medium text-slate-200">
+        {label}
+      </label>
+      <div className="flex items-center gap-1">
+        <input
+          id={`${id}-num`}
+          aria-label={`${label} numeric value`}
+          type="number"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => onChange(parseFloat(e.target.value) || min)}
+          className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border border-white/10 rounded text-slate-100 focus:outline-none focus:border-sky-400"
+        />
+        {unit && <span className="text-[11px] text-slate-400 font-mono w-3">{unit}</span>}
+      </div>
+    </div>
+    <input
+      id={id}
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(parseFloat(e.target.value))}
+      className="w-full h-1.5 bg-[#121418] rounded-lg cursor-pointer"
+    />
+    {hint && <p className="text-[11px] text-slate-400 leading-tight">{hint}</p>}
+  </div>
+);
+
+interface YesNoSwitchProps {
+  id: string;
+  label: string;
+  description: string;
+  value: boolean;
+  onChange: (next: boolean) => void;
+}
+
+const YesNoSwitch: React.FC<YesNoSwitchProps> = ({
+  id,
+  label,
+  description,
+  value,
+  onChange,
+}) => (
+  <div className="py-2.5 border-b border-white/5 last:border-b-0">
+    <div className="flex items-center justify-between gap-3">
+      <div>
+        <label htmlFor={id} className="text-xs font-semibold text-slate-100 block">
+          {label}
+        </label>
+        <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">{description}</p>
+      </div>
+      <div className="inline-flex rounded-md bg-[#121418] p-0.5 border border-white/10 shrink-0" role="group" aria-label={label}>
+        <button
+          id={id}
+          type="button"
+          aria-pressed={value}
+          onClick={() => onChange(true)}
+          className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+            value
+              ? 'bg-sky-500 text-slate-950'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Yes
+        </button>
+        <button
+          type="button"
+          aria-pressed={!value}
+          onClick={() => onChange(false)}
+          className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+            !value
+              ? 'bg-slate-700 text-slate-100'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          No
+        </button>
+      </div>
+    </div>
+  </div>
+);
+
+const PRESET_CATEGORIES: PresetCategory[] = [
+  'All',
+  'Combat',
+  'Elemental',
+  'Cosmic',
+  'Debris',
+  'Classic',
+];
+
+const CATEGORY_COLORS: Record<PresetCategory, { text: string; bg: string; dot: string }> = {
+  All: { text: 'text-slate-300', bg: 'bg-white/10', dot: 'bg-slate-400' },
+  Combat: { text: 'text-rose-400', bg: 'bg-rose-500/15 border-rose-500/30', dot: 'bg-rose-400' },
+  Elemental: { text: 'text-sky-400', bg: 'bg-sky-500/15 border-sky-500/30', dot: 'bg-sky-400' },
+  Cosmic: { text: 'text-purple-400', bg: 'bg-purple-500/15 border-purple-500/30', dot: 'bg-purple-400' },
+  Debris: { text: 'text-amber-400', bg: 'bg-amber-500/15 border-amber-500/30', dot: 'bg-amber-400' },
+  Classic: { text: 'text-emerald-400', bg: 'bg-emerald-500/15 border-emerald-500/30', dot: 'bg-emerald-400' },
+};
+
+export const LeftSidebar: React.FC<LeftSidebarProps> = ({
+  state,
+  particleLibrary,
+  onChangeState,
+  onRegisterLibraryParticle,
+  recentEvents,
+}) => {
+  const [presetSearch, setPresetSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<PresetCategory>('All');
+
+  const filteredPresets = useMemo(() => {
+    return FLOW_PRESETS.filter((name) => {
+      if (name === 'Custom') return true;
+      const def = PRESET_DEFINITIONS[name];
+      const matchesCategory =
+        selectedCategory === 'All' || def.category === selectedCategory;
+      const matchesSearch =
+        !presetSearch.trim() ||
+        name.toLowerCase().includes(presetSearch.trim().toLowerCase()) ||
+        def.description.toLowerCase().includes(presetSearch.trim().toLowerCase());
+      return matchesCategory && matchesSearch;
+    });
+  }, [presetSearch, selectedCategory]);
+
+  const eventFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingEventImport = useRef<{
+    section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision';
+    action: 'playSfx' | 'spawnParticle' | 'evolve';
+    kind: 'audio' | 'particle';
+  } | null>(null);
+
+  const triggerEventImport = (
+    section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision',
+    action: 'playSfx' | 'spawnParticle' | 'evolve',
+    kind: 'audio' | 'particle'
+  ) => {
+    pendingEventImport.current = { section, action, kind };
+    if (eventFileInputRef.current) {
+      eventFileInputRef.current.accept =
+        kind === 'audio' ? 'audio/*,.wav,.ogg,.mp3' : '.json,.particle.json,application/json';
+      eventFileInputRef.current.value = '';
+      eventFileInputRef.current.click();
+    }
+  };
+
+  const handleEventFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const target = pendingEventImport.current;
+    if (!file || !target) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const resultText = typeof reader.result === 'string' ? reader.result : undefined;
+      let parsedConfig: ParticleProjectState | undefined;
+
+      if (target.kind === 'particle' && resultText) {
+        try {
+          parsedConfig = parseSnowstormJson(resultText, {
+            fallbackFilename: file.name,
+            library: particleLibrary,
+          });
+          onRegisterLibraryParticle?.(parsedConfig);
+        } catch {
+          // Non-Snowstorm or malformed JSON; leave parsedConfig undefined
+        }
+      }
+
+      const cleanFileName = file.name.replace(/\.particle\.json$|\.json$|\.wav$|\.ogg$|\.mp3$/i, '');
+
+      onChangeState((prev) => {
+        const events = { ...prev.events };
+        const sec = { ...(events[target.section] as Record<string, any>) };
+        sec[target.action] = {
+          enabled: true,
+          name: parsedConfig?.identifier || cleanFileName,
+          sourceType: 'imported',
+          dataUrl: resultText,
+          ...(parsedConfig
+            ? {
+                importedIdentifier: parsedConfig.identifier,
+                importedConfig: parsedConfig,
+              }
+            : {}),
+        };
+        return {
+          ...prev,
+          events: {
+            ...events,
+            [target.section]: sec,
+          } as ParticleEventsConfig,
+        };
+      });
+    };
+    if (target.kind === 'audio') {
+      reader.readAsDataURL(file);
+    } else {
+      reader.readAsText(file);
+    }
+  };
+
+  const toggleEventAction = (
+    section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision',
+    action: 'playSfx' | 'spawnParticle' | 'evolve',
+    enabled: boolean
+  ) => {
+    onChangeState((prev) => {
+      const events = { ...prev.events };
+      const sec = { ...(events[section] as Record<string, any>) };
+      sec[action] = {
+        ...sec[action],
+        enabled,
+      };
+      return {
+        ...prev,
+        events: {
+          ...events,
+          [section]: sec,
+        } as ParticleEventsConfig,
+      };
+    });
+  };
+
+  const updateEventName = (
+    section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision',
+    action: 'playSfx' | 'spawnParticle' | 'evolve',
+    name: string
+  ) => {
+    onChangeState((prev) => {
+      const events = { ...prev.events };
+      const sec = { ...(events[section] as Record<string, any>) };
+      sec[action] = {
+        enabled: true,
+        name,
+        presetRef: name as FlowPresetName,
+        sourceType: 'builtin',
+      };
+      return {
+        ...prev,
+        events: {
+          ...events,
+          [section]: sec,
+        } as ParticleEventsConfig,
+      };
+    });
+  };
+
+  return (
+    <aside
+      aria-label="Particle Simulation Controls"
+      className="w-[340px] shrink-0 bg-[#171a20] border-r border-white/10 flex flex-col min-h-0"
+    >
+      {/* Hidden file input for Event SFX / Particle Imports */}
+      <input
+        ref={eventFileInputRef}
+        type="file"
+        className="hidden"
+        aria-hidden="true"
+        onChange={handleEventFileSelected}
+      />
+
+      {/* Tab Strip */}
+      <div
+        role="tablist"
+        aria-label="Control categories"
+        className="grid grid-cols-5 bg-[#121418] border-b border-white/10 p-1 gap-1 shrink-0"
+      >
+        {TABS.map((tab) => {
+          const active = state.activeLeftTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onChangeState((p) => ({ ...p, activeLeftTab: tab.id }))}
+              className={`py-1.5 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                active
+                  ? 'bg-[#232832] text-sky-400'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Scrollable Tab Content */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        {state.activeLeftTab === 'flow' && (
+          <>
+            {/* Flow Presets - Categorized Inventory Grid */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <h2 className="text-xs font-semibold text-slate-100">Flow Presets</h2>
+                  <span className="text-[10px] px-1.5 py-0.5 bg-white/10 rounded font-mono text-slate-300">
+                    {FLOW_PRESETS.length} Total
+                  </span>
+                </div>
+                <span className="text-[11px] font-mono text-sky-400 truncate max-w-[140px] text-right">
+                  {state.flowPreset}
+                </span>
+              </div>
+
+              {/* Search Bar */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Search 42 presets (e.g. beam, explosion)..."
+                  value={presetSearch}
+                  onChange={(e) => setPresetSearch(e.target.value)}
+                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#121418] border border-white/15 rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                />
+                {presetSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setPresetSearch('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Category Filter Chips */}
+              <div className="flex items-center gap-1 overflow-x-auto pb-1">
+                {PRESET_CATEGORIES.map((cat) => {
+                  const active = selectedCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`px-2 py-0.5 text-[10px] font-medium rounded-full border transition-colors cursor-pointer shrink-0 ${
+                        active
+                          ? 'bg-sky-500 text-slate-950 font-semibold border-sky-400'
+                          : 'bg-[#121418] border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/20'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Compact Inventory Grid */}
+              <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto p-1 bg-[#121418] rounded-md border border-white/10">
+                {filteredPresets.map((preset) => {
+                  const selected = state.flowPreset === preset;
+                  const def = PRESET_DEFINITIONS[preset];
+                  const cat = def?.category || 'Classic';
+                  const catColor = CATEGORY_COLORS[cat];
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => onChangeState((p) => applyPreset(p, preset))}
+                      className={`group relative flex items-center gap-1.5 px-2 py-1.5 text-left rounded border transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-sky-500/20 border-sky-400 text-sky-200 shadow-sm shadow-sky-500/10'
+                          : 'bg-[#181c23] border-white/5 text-slate-300 hover:border-white/25 hover:bg-[#1e232d]'
+                      }`}
+                      title={`${preset} (${cat}) - ${def?.description || ''}`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${catColor.dot} ${
+                          selected ? 'ring-2 ring-sky-400/50' : 'opacity-70 group-hover:opacity-100'
+                        }`}
+                      />
+                      <span className="text-[11px] font-medium truncate flex-1">
+                        {preset}
+                      </span>
+                    </button>
+                  );
+                })}
+                {filteredPresets.length === 0 && (
+                  <div className="col-span-2 py-4 text-center text-xs text-slate-400">
+                    No presets match &quot;{presetSearch}&quot;
+                  </div>
+                )}
+              </div>
+
+              {/* Active Preset Summary Card */}
+              <div className="p-2.5 rounded-md bg-[#121418] border border-white/10 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-100">{state.flowPreset}</span>
+                    <span
+                      className={`text-[9px] px-1.5 py-0.5 rounded border uppercase font-mono ${
+                        CATEGORY_COLORS[PRESET_DEFINITIONS[state.flowPreset]?.category || 'Classic'].bg
+                      } ${
+                        CATEGORY_COLORS[PRESET_DEFINITIONS[state.flowPreset]?.category || 'Classic'].text
+                      }`}
+                    >
+                      {PRESET_DEFINITIONS[state.flowPreset]?.category || 'Classic'}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    Shape: {PRESET_DEFINITIONS[state.flowPreset]?.emitterShape}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-snug">
+                  {PRESET_DEFINITIONS[state.flowPreset]?.description}
+                </p>
+                <div className="flex items-center gap-2 pt-0.5 text-[10px] font-mono text-slate-400">
+                  <span>Count: {PRESET_DEFINITIONS[state.flowPreset]?.particleAmount}</span>
+                  <span>•</span>
+                  <span>Speed: {PRESET_DEFINITIONS[state.flowPreset]?.initialSpeed}b/s</span>
+                  <span>•</span>
+                  <span>Life: {PRESET_DEFINITIONS[state.flowPreset]?.particleLifetime}s</span>
+                </div>
+              </div>
+            </section>
+
+            <hr className="border-white/10" />
+
+            {/* Advanced Particle Flow (Overrides chosen preset -> Custom) */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-slate-100">
+                  Advanced Particle Flow
+                </h2>
+                <span className="text-[11px] text-slate-400">Sets Custom</span>
+              </div>
+              <div className="space-y-1">
+                {ADVANCED_FLOW_MODES.map((mode) => {
+                  const active =
+                    state.flowPreset === 'Custom' &&
+                    !state.useCustomDirections &&
+                    state.advancedFlowMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => onChangeState((p) => applyAdvancedFlow(p, mode))}
+                      className={`w-full px-2.5 py-1.5 text-left text-xs rounded border flex items-center justify-between transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-sky-500/15 border-sky-400 text-sky-300 font-semibold'
+                          : 'bg-[#121418] border-white/10 text-slate-300 hover:border-white/25'
+                      }`}
+                    >
+                      <span className="truncate">{mode}</span>
+                      <span className="text-[10px] text-slate-400 ml-2 shrink-0">
+                        {mode.includes('Absolute')
+                          ? '26 Dirs'
+                          : mode.includes('Cardinal')
+                            ? '12 Dirs'
+                            : mode === 'Reverse 4-Axis (XYZ)'
+                              ? '4 Diag'
+                              : mode === 'Forwards & Backwards'
+                                ? 'Z-Axis'
+                                : mode === 'Forwards'
+                                  ? '+Z'
+                                  : mode === 'Backwards'
+                                    ? '-Z'
+                                    : mode === 'Scatter'
+                                      ? 'Scatter'
+                                      : 'Dynamic'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <hr className="border-white/10" />
+
+            {/* Custom Directions (Ignores Advanced Particle Flow) */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-semibold text-slate-100">Custom Directions</h2>
+                  <p className="text-[11px] text-slate-400">
+                    Ignores Advanced Particle Flow when active
+                  </p>
+                </div>
+                <input
+                  id="use-custom-directions"
+                  type="checkbox"
+                  checked={state.useCustomDirections}
+                  onChange={(e) =>
+                    onChangeState((p) => setUseCustomDirections(p, e.target.checked))
+                  }
+                  aria-label="Enable Custom Directions"
+                  className="w-4 h-4 accent-sky-500 cursor-pointer"
+                />
+              </div>
+
+              {/* No Repeat Option */}
+              <label className="flex items-center justify-between px-2.5 py-1.5 rounded border border-white/10 bg-[#121418] text-xs text-slate-200 cursor-pointer hover:border-white/20">
+                <div className="flex flex-col">
+                  <span className="font-semibold text-amber-300 text-xs">No Repeat</span>
+                  <span className="text-[10px] text-slate-400">Cycles directions without repeating</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={state.customNoRepeat}
+                  onChange={() => onChangeState(toggleCustomNoRepeat)}
+                  className="w-4 h-4 accent-amber-400 cursor-pointer shrink-0"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto p-1 bg-[#121418] rounded-md border border-white/10">
+                {CUSTOM_DIRECTION_FLAGS.map((flag: CustomDirectionFlag) => {
+                  const checked = state.customDirections.includes(flag);
+                  return (
+                    <label
+                      key={flag}
+                      className={`flex items-center gap-2 px-2 py-1.5 rounded border text-[11px] cursor-pointer transition-colors ${
+                        checked && state.useCustomDirections
+                          ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
+                          : 'bg-[#181c23] border-white/5 text-slate-300 hover:border-white/20'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          onChangeState((p) => toggleCustomDirection(p, flag))
+                        }
+                        className="accent-sky-500 cursor-pointer shrink-0"
+                      />
+                      <span className="truncate" title={flag}>
+                        {flag}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </section>
+
+            <hr className="border-white/10" />
+
+            {/* Emission & Lifetime Controls */}
+            <section className="space-y-3">
+              <h2 className="text-xs font-semibold text-slate-100">
+                Emission & Lifetime
+              </h2>
+              <NumberSlider
+                id="spawn-speed"
+                label="Spawn Speed"
+                value={state.emission.spawnSpeed}
+                min={0.1}
+                max={60}
+                step={0.1}
+                unit="s"
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'spawnSpeed', v))
+                }
+              />
+              <NumberSlider
+                id="spawn-delay"
+                label="Spawn Delay"
+                value={state.emission.spawnDelay}
+                min={0}
+                max={60}
+                step={0.1}
+                unit="s"
+                hint="Delay between each particle spawn"
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'spawnDelay', v))
+                }
+              />
+              <NumberSlider
+                id="particle-lifetime"
+                label="Particle Lifetime"
+                value={state.emission.particleLifetime}
+                min={0.1}
+                max={1000}
+                step={0.1}
+                unit="s"
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'particleLifetime', v))
+                }
+              />
+              <NumberSlider
+                id="particle-amount"
+                label="Particle Amount"
+                value={state.emission.particleAmount}
+                min={1}
+                max={1000}
+                step={1}
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'particleAmount', v))
+                }
+              />
+              <NumberSlider
+                id="particle-size"
+                label="Particle Size"
+                value={state.emission.particleSize}
+                min={0.1}
+                max={1}
+                step={0.05}
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'particleSize', v))
+                }
+              />
+              <NumberSlider
+                id="fade-in"
+                label="Fade In"
+                value={state.emission.fadeIn}
+                min={0.1}
+                max={5}
+                step={0.1}
+                unit="s"
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'fadeIn', v))
+                }
+              />
+              <NumberSlider
+                id="fade-out"
+                label="Fade Out"
+                value={state.emission.fadeOut}
+                min={0.1}
+                max={5}
+                step={0.1}
+                unit="s"
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'fadeOut', v))
+                }
+              />
+            </section>
+          </>
+        )}
+
+        {state.activeLeftTab === 'speed' && (
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-xs font-semibold text-slate-100">Speed Controls</h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Tune initial velocity, gravity, drag, swirl torque, and player facing vectors.
+              </p>
+            </div>
+
+            <NumberSlider
+              id="initial-speed"
+              label="Initial Velocity"
+              value={state.speed.initialSpeed}
+              min={0}
+              max={25}
+              step={0.1}
+              unit="b/s"
+              onChange={(v) =>
+                onChangeState((p) => ({
+                  ...p,
+                  speed: { ...p.speed, initialSpeed: clamp(v, 0, 25) },
+                }))
+              }
+            />
+            <NumberSlider
+              id="speed-variance"
+              label="Speed Variance"
+              value={state.speed.speedVariance}
+              min={0}
+              max={10}
+              step={0.05}
+              onChange={(v) =>
+                onChangeState((p) => ({
+                  ...p,
+                  speed: { ...p.speed, speedVariance: clamp(v, 0, 10) },
+                }))
+              }
+            />
+            <NumberSlider
+              id="gravity-accel"
+              label="Gravity Acceleration"
+              value={state.speed.gravity}
+              min={-20}
+              max={20}
+              step={0.1}
+              hint="Negative pulls down toward ground; positive rises like smoke"
+              onChange={(v) =>
+                onChangeState((p) => ({
+                  ...p,
+                  speed: { ...p.speed, gravity: clamp(v, -20, 20) },
+                }))
+              }
+            />
+            <NumberSlider
+              id="air-drag"
+              label="Air Drag / Friction"
+              value={state.speed.drag}
+              min={0}
+              max={10}
+              step={0.05}
+              onChange={(v) =>
+                onChangeState((p) => ({
+                  ...p,
+                  speed: { ...p.speed, drag: clamp(v, 0, 10) },
+                }))
+              }
+            />
+            <NumberSlider
+              id="swirl-speed"
+              label="Spiral / Swirl Speed"
+              value={state.speed.swirlSpeed}
+              min={0}
+              max={15}
+              step={0.1}
+              onChange={(v) =>
+                onChangeState((p) => ({
+                  ...p,
+                  speed: { ...p.speed, swirlSpeed: clamp(v, 0, 15) },
+                }))
+              }
+            />
+
+            <hr className="border-white/10" />
+
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold text-slate-100">
+                Emitter Spawn Timing
+              </h3>
+              <NumberSlider
+                id="speed-tab-spawn-speed"
+                label="Spawn Speed"
+                value={state.emission.spawnSpeed}
+                min={0.1}
+                max={60}
+                step={0.1}
+                unit="s"
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'spawnSpeed', v))
+                }
+              />
+              <NumberSlider
+                id="speed-tab-spawn-delay"
+                label="Spawn Delay"
+                value={state.emission.spawnDelay}
+                min={0}
+                max={60}
+                step={0.1}
+                unit="s"
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'spawnDelay', v))
+                }
+              />
+            </div>
+
+            <hr className="border-white/10" />
+
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold text-slate-100">
+                Player Facing Direction Vector
+              </h3>
+              <NumberSlider
+                id="facing-yaw"
+                label="Facing Yaw"
+                value={state.speed.facingYaw}
+                min={-180}
+                max={180}
+                step={1}
+                unit="°"
+                onChange={(v) =>
+                  onChangeState((p) => ({
+                    ...p,
+                    speed: { ...p.speed, facingYaw: clamp(v, -180, 180) },
+                  }))
+                }
+              />
+              <NumberSlider
+                id="facing-pitch"
+                label="Facing Pitch"
+                value={state.speed.facingPitch}
+                min={-90}
+                max={90}
+                step={1}
+                unit="°"
+                onChange={(v) =>
+                  onChangeState((p) => ({
+                    ...p,
+                    speed: { ...p.speed, facingPitch: clamp(v, -90, 90) },
+                  }))
+                }
+              />
+            </div>
+          </section>
+        )}
+
+        {state.activeLeftTab === 'physics' && (
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-xs font-semibold text-slate-100">Physics Controls</h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Configure block collisions, bounce physics, ghost phase-through, and mob entity targeting.
+              </p>
+            </div>
+
+            <div className="bg-[#121418] border border-white/10 rounded-md px-3">
+              <YesNoSwitch
+                id="phys-collide"
+                label="Particles Collide"
+                description="Particles collide with Minecraft blocks in the world."
+                value={state.physics.particlesCollide}
+                onChange={(v) =>
+                  onChangeState((p) => updatePhysicsRule(p, 'particlesCollide', v))
+                }
+              />
+              <YesNoSwitch
+                id="phys-bounding-box"
+                label="Bounding Box"
+                description="Particles bounce back from collided blocks. Auto-checks Particles Collide."
+                value={state.physics.boundingBox}
+                onChange={(v) =>
+                  onChangeState((p) => updatePhysicsRule(p, 'boundingBox', v))
+                }
+              />
+              <YesNoSwitch
+                id="phys-ghost"
+                label="Ghost Particles"
+                description="Passes through all blocks. Auto-disables Particles Collide & Bounding Box."
+                value={state.physics.ghostParticles}
+                onChange={(v) =>
+                  onChangeState((p) => updatePhysicsRule(p, 'ghostParticles', v))
+                }
+              />
+              <YesNoSwitch
+                id="phys-entity-based"
+                label="Entity Based"
+                description="Only collide with Mob Entities. Auto-enables Particles Collide & disables Ghost Particles."
+                value={state.physics.entityBased}
+                onChange={(v) =>
+                  onChangeState((p) => updatePhysicsRule(p, 'entityBased', v))
+                }
+              />
+            </div>
+
+            <div className="space-y-3 pt-1">
+              <NumberSlider
+                id="phys-bounciness"
+                label="Bounce Restitution"
+                value={state.physics.bounciness}
+                min={0}
+                max={1}
+                step={0.05}
+                onChange={(v) =>
+                  onChangeState((p) => ({
+                    ...p,
+                    physics: { ...p.physics, bounciness: clamp(v, 0, 1) },
+                  }))
+                }
+              />
+              <NumberSlider
+                id="phys-friction"
+                label="Surface Friction"
+                value={state.physics.friction}
+                min={0}
+                max={1}
+                step={0.05}
+                onChange={(v) =>
+                  onChangeState((p) => ({
+                    ...p,
+                    physics: { ...p.physics, friction: clamp(v, 0, 1) },
+                  }))
+                }
+              />
+            </div>
+          </section>
+        )}
+
+        {state.activeLeftTab === 'events' && (
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-xs font-semibold text-slate-100">Custom Events</h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Trigger SFX, child particle spawns, or parameter evolution without writing Molang.
+              </p>
+            </div>
+
+            {state.sound.muted && (
+              <div className="flex items-center justify-between px-3 py-2 rounded bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200">
+                <span>Audio SFX is currently muted</span>
+                <button
+                  type="button"
+                  onClick={() => onChangeState((p) => ({ ...p, sound: { ...p.sound, muted: false } }))}
+                  className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold cursor-pointer whitespace-nowrap ml-2"
+                >
+                  Unmute SFX
+                </button>
+              </div>
+            )}
+
+            {/* At Death */}
+            <div className="bg-[#121418] border border-white/10 rounded-md p-3 space-y-2.5">
+              <h3 className="text-xs font-semibold text-amber-300">At Death</h3>
+              {(['playSfx', 'spawnParticle', 'evolve'] as const).map((act) => {
+                const item = state.events.atDeath[act];
+                const label =
+                  act === 'playSfx'
+                    ? 'Play SFX'
+                    : act === 'spawnParticle'
+                      ? 'Spawn Particle'
+                      : 'Evolve (Use Other Params)';
+                const hasNestedChain = Boolean(
+                  item.importedConfig &&
+                    (item.importedConfig.events.atSpawn.spawnParticle.enabled ||
+                      item.importedConfig.events.atLifetime.spawnParticle.enabled ||
+                      item.importedConfig.events.atLifetime.evolve.enabled ||
+                      item.importedConfig.events.atDeath.spawnParticle.enabled ||
+                      item.importedConfig.events.atDeath.evolve.enabled ||
+                      item.importedConfig.events.atCollision.spawnParticle.enabled ||
+                      item.importedConfig.events.atCollision.evolve.enabled)
+                );
+                return (
+                  <div key={act} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.enabled}
+                          onChange={(e) => toggleEventAction('atDeath', act, e.target.checked)}
+                          className="accent-sky-500"
+                        />
+                        <span>{label}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerEventImport('atDeath', act, act === 'playSfx' ? 'audio' : 'particle')
+                        }
+                        className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-sky-300 cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3" aria-hidden="true" />
+                        <span>Import</span>
+                      </button>
+                    </div>
+                    {item.enabled && (
+                      <div className="flex items-center justify-between pl-5 gap-2">
+                        {act !== 'playSfx' && item.sourceType === 'imported' ? (
+                          <>
+                            <span
+                              className="text-[11px] font-mono text-emerald-300 truncate"
+                              title={item.importedIdentifier || item.name}
+                            >
+                              JSON: {item.importedIdentifier || item.name}
+                              {hasNestedChain ? ' (+Chain)' : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateEventName('atDeath', act, 'Sparkle Burst')}
+                              className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                              title="Switch back to a built-in preset"
+                            >
+                              Use Preset
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-[11px] text-slate-400 truncate">
+                              {item.sourceType === 'imported' ? `SFX: ${item.name}` : item.name}
+                            </span>
+                            {act !== 'playSfx' && (
+                              <select
+                                aria-label={`At Death ${label} preset`}
+                                value={item.presetRef || item.name}
+                                onChange={(e) => updateEventName('atDeath', act, e.target.value)}
+                                className="px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
+                              >
+                                {FLOW_PRESETS.filter((p) => p !== 'Custom').map((p) => (
+                                  <option key={p} value={p}>
+                                    {p}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* At Spawn */}
+            <div className="bg-[#121418] border border-white/10 rounded-md p-3 space-y-2.5">
+              <h3 className="text-xs font-semibold text-emerald-300">At Spawn</h3>
+              {(['playSfx', 'spawnParticle'] as const).map((act) => {
+                const item = state.events.atSpawn[act];
+                const label = act === 'playSfx' ? 'Play SFX' : 'Spawn Particle';
+                const hasNestedChain = Boolean(
+                  item.importedConfig &&
+                    (item.importedConfig.events.atSpawn.spawnParticle.enabled ||
+                      item.importedConfig.events.atLifetime.spawnParticle.enabled ||
+                      item.importedConfig.events.atLifetime.evolve.enabled ||
+                      item.importedConfig.events.atDeath.spawnParticle.enabled ||
+                      item.importedConfig.events.atDeath.evolve.enabled ||
+                      item.importedConfig.events.atCollision.spawnParticle.enabled ||
+                      item.importedConfig.events.atCollision.evolve.enabled)
+                );
+                return (
+                  <div key={act} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.enabled}
+                          onChange={(e) => toggleEventAction('atSpawn', act, e.target.checked)}
+                          className="accent-sky-500"
+                        />
+                        <span>{label}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerEventImport('atSpawn', act, act === 'playSfx' ? 'audio' : 'particle')
+                        }
+                        className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-sky-300 cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3" aria-hidden="true" />
+                        <span>Import</span>
+                      </button>
+                    </div>
+                    {item.enabled && (
+                      <div className="flex items-center justify-between pl-5 gap-2">
+                        {act !== 'playSfx' && item.sourceType === 'imported' ? (
+                          <>
+                            <span
+                              className="text-[11px] font-mono text-emerald-300 truncate"
+                              title={item.importedIdentifier || item.name}
+                            >
+                              JSON: {item.importedIdentifier || item.name}
+                              {hasNestedChain ? ' (+Chain)' : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateEventName('atSpawn', act, 'Sparkles')}
+                              className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                              title="Switch back to a built-in preset"
+                            >
+                              Use Preset
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-[11px] text-slate-400 truncate">
+                              {item.sourceType === 'imported' ? `SFX: ${item.name}` : item.name}
+                            </span>
+                            {act !== 'playSfx' && (
+                              <select
+                                aria-label={`At Spawn ${label} preset`}
+                                value={item.presetRef || item.name}
+                                onChange={(e) => updateEventName('atSpawn', act, e.target.value)}
+                                className="px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
+                              >
+                                {FLOW_PRESETS.filter((p) => p !== 'Custom').map((p) => (
+                                  <option key={p} value={p}>
+                                    {p}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* At Lifetime */}
+            <div className="bg-[#121418] border border-white/10 rounded-md p-3 space-y-2.5">
+              <h3 className="text-xs font-semibold text-sky-300">At Lifetime</h3>
+              {(['playSfx', 'spawnParticle', 'evolve'] as const).map((act) => {
+                const item = state.events.atLifetime[act];
+                const label =
+                  act === 'playSfx'
+                    ? 'Play SFX'
+                    : act === 'spawnParticle'
+                      ? 'Spawn Particle'
+                      : 'Evolve (Use Other Params)';
+                const hasNestedChain = Boolean(
+                  item.importedConfig &&
+                    (item.importedConfig.events.atSpawn.spawnParticle.enabled ||
+                      item.importedConfig.events.atLifetime.spawnParticle.enabled ||
+                      item.importedConfig.events.atLifetime.evolve.enabled ||
+                      item.importedConfig.events.atDeath.spawnParticle.enabled ||
+                      item.importedConfig.events.atDeath.evolve.enabled ||
+                      item.importedConfig.events.atCollision.spawnParticle.enabled ||
+                      item.importedConfig.events.atCollision.evolve.enabled)
+                );
+                return (
+                  <div key={act} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.enabled}
+                          onChange={(e) => toggleEventAction('atLifetime', act, e.target.checked)}
+                          className="accent-sky-500"
+                        />
+                        <span>{label}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerEventImport('atLifetime', act, act === 'playSfx' ? 'audio' : 'particle')
+                        }
+                        className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-sky-300 cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3" aria-hidden="true" />
+                        <span>Import</span>
+                      </button>
+                    </div>
+                    {item.enabled && (
+                      <div className="flex items-center justify-between pl-5 gap-2">
+                        {act !== 'playSfx' && item.sourceType === 'imported' ? (
+                          <>
+                            <span
+                              className="text-[11px] font-mono text-emerald-300 truncate"
+                              title={item.importedIdentifier || item.name}
+                            >
+                              JSON: {item.importedIdentifier || item.name}
+                              {hasNestedChain ? ' (+Chain)' : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateEventName('atLifetime', act, 'Sparkles')}
+                              className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                              title="Switch back to a built-in preset"
+                            >
+                              Use Preset
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-[11px] text-slate-400 truncate">
+                              {item.sourceType === 'imported' ? `SFX: ${item.name}` : item.name}
+                            </span>
+                            {act !== 'playSfx' && (
+                              <select
+                                aria-label={`At Lifetime ${label} preset`}
+                                value={item.presetRef || item.name}
+                                onChange={(e) => updateEventName('atLifetime', act, e.target.value)}
+                                className="px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
+                              >
+                                {FLOW_PRESETS.filter((p) => p !== 'Custom').map((p) => (
+                                  <option key={p} value={p}>
+                                    {p}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <NumberSlider
+                id="lifetime-trigger"
+                label="Trigger Point"
+                value={Math.round(state.events.atLifetime.triggerProgress * 100)}
+                min={10}
+                max={95}
+                step={5}
+                unit="%"
+                onChange={(v) =>
+                  onChangeState((p) => ({
+                    ...p,
+                    events: {
+                      ...p.events,
+                      atLifetime: {
+                        ...p.events.atLifetime,
+                        triggerProgress: clamp(v / 100, 0.1, 0.95),
+                      },
+                    },
+                  }))
+                }
+              />
+            </div>
+
+            {/* At Collision */}
+            <div className="bg-[#121418] border border-white/10 rounded-md p-3 space-y-2.5">
+              <h3 className="text-xs font-semibold text-rose-300">At Collision</h3>
+              {(['playSfx', 'spawnParticle', 'evolve'] as const).map((act) => {
+                const item = state.events.atCollision[act];
+                const label =
+                  act === 'playSfx'
+                    ? 'Play SFX'
+                    : act === 'spawnParticle'
+                      ? 'Spawn Particle'
+                      : 'Evolve (Use Other Params)';
+                const hasNestedChain = Boolean(
+                  item.importedConfig &&
+                    (item.importedConfig.events.atSpawn.spawnParticle.enabled ||
+                      item.importedConfig.events.atLifetime.spawnParticle.enabled ||
+                      item.importedConfig.events.atLifetime.evolve.enabled ||
+                      item.importedConfig.events.atDeath.spawnParticle.enabled ||
+                      item.importedConfig.events.atDeath.evolve.enabled ||
+                      item.importedConfig.events.atCollision.spawnParticle.enabled ||
+                      item.importedConfig.events.atCollision.evolve.enabled)
+                );
+                return (
+                  <div key={act} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.enabled}
+                          onChange={(e) => toggleEventAction('atCollision', act, e.target.checked)}
+                          className="accent-sky-500"
+                        />
+                        <span>{label}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerEventImport('atCollision', act, act === 'playSfx' ? 'audio' : 'particle')
+                        }
+                        className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-sky-300 cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3" aria-hidden="true" />
+                        <span>Import</span>
+                      </button>
+                    </div>
+                    {item.enabled && (
+                      <div className="flex items-center justify-between pl-5 gap-2">
+                        {act !== 'playSfx' && item.sourceType === 'imported' ? (
+                          <>
+                            <span
+                              className="text-[11px] font-mono text-emerald-300 truncate"
+                              title={item.importedIdentifier || item.name}
+                            >
+                              JSON: {item.importedIdentifier || item.name}
+                              {hasNestedChain ? ' (+Chain)' : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateEventName('atCollision', act, 'Grind Sparkle')}
+                              className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                              title="Switch back to a built-in preset"
+                            >
+                              Use Preset
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-[11px] text-slate-400 truncate">
+                              {item.sourceType === 'imported' ? `SFX: ${item.name}` : item.name}
+                            </span>
+                            {act !== 'playSfx' && (
+                              <select
+                                aria-label={`At Collision ${label} preset`}
+                                value={item.presetRef || item.name}
+                                onChange={(e) => updateEventName('atCollision', act, e.target.value)}
+                                className="px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
+                              >
+                                {FLOW_PRESETS.filter((p) => p !== 'Custom').map((p) => (
+                                  <option key={p} value={p}>
+                                    {p}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {(state.events.atCollision.playSfx.enabled ||
+                state.events.atCollision.spawnParticle.enabled ||
+                state.events.atCollision.evolve.enabled) &&
+                (!state.physics.particlesCollide || state.physics.ghostParticles) && (
+                  <div className="flex items-center justify-between pt-1.5 border-t border-white/5 text-[11px] text-rose-200">
+                    <span>Collision physics is off</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeState((p) => updatePhysicsRule(p, 'particlesCollide', true))
+                      }
+                      className="px-2 py-0.5 rounded bg-rose-500 hover:bg-rose-400 text-slate-950 font-semibold cursor-pointer whitespace-nowrap ml-2"
+                    >
+                      Enable Collide
+                    </button>
+                  </div>
+                )}
+            </div>
+
+            <hr className="border-white/10" />
+
+            {/* Advanced Events */}
+            <div className="space-y-3">
+              <h2 className="text-xs font-semibold text-slate-100">Advanced Events</h2>
+              <label className="flex items-center justify-between text-xs text-slate-200 cursor-pointer">
+                <span>Expire Particle on Contact</span>
+                <input
+                  type="checkbox"
+                  checked={state.events.advanced.killOnCollision}
+                  onChange={(e) =>
+                    onChangeState((p) => ({
+                      ...p,
+                      events: {
+                        ...p.events,
+                        advanced: {
+                          ...p.events.advanced,
+                          killOnCollision: e.target.checked,
+                        },
+                      },
+                    }))
+                  }
+                  className="accent-sky-500"
+                />
+              </label>
+              <label className="flex items-center justify-between text-xs text-slate-200 cursor-pointer">
+                <span>Inherit Velocity on Evolve</span>
+                <input
+                  type="checkbox"
+                  checked={state.events.advanced.chainChildOnEvolve}
+                  onChange={(e) =>
+                    onChangeState((p) => ({
+                      ...p,
+                      events: {
+                        ...p.events,
+                        advanced: {
+                          ...p.events.advanced,
+                          chainChildOnEvolve: e.target.checked,
+                        },
+                      },
+                    }))
+                  }
+                  className="accent-sky-500"
+                />
+              </label>
+              <NumberSlider
+                id="adv-bounce-count"
+                label="Trigger on Bounce Count"
+                value={state.events.advanced.triggerOnBounceCount}
+                min={0}
+                max={10}
+                step={1}
+                hint="0 disables bounce-count filtering"
+                onChange={(v) =>
+                  onChangeState((p) => ({
+                    ...p,
+                    events: {
+                      ...p.events,
+                      advanced: {
+                        ...p.events.advanced,
+                        triggerOnBounceCount: Math.round(clamp(v, 0, 10)),
+                      },
+                    },
+                  }))
+                }
+              />
+
+              {recentEvents.length > 0 && (
+                <div className="bg-[#121418] border border-white/10 rounded p-2 space-y-1">
+                  <span className="text-[11px] font-medium text-slate-400 block">
+                    Triggered Events
+                  </span>
+                  {recentEvents.slice(0, 4).map((ev, idx) => (
+                    <div key={idx} className="text-[11px] font-mono text-slate-300 truncate">
+                      {ev}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {state.activeLeftTab === 'location' && (
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-xs font-semibold text-slate-100">
+                World Direction (XYZ)
+              </h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Moves the Locator Spawner directly in world coordinates.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(['x', 'y', 'z'] as const).map((axis) => (
+                <div key={axis} className="space-y-1">
+                  <label
+                    htmlFor={`locator-${axis}`}
+                    className="text-[11px] font-mono text-slate-300 uppercase block"
+                  >
+                    {axis} (Blocks)
+                  </label>
+                  <input
+                    id={`locator-${axis}`}
+                    type="number"
+                    step={0.1}
+                    value={state.location[axis]}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value) || 0;
+                      onChangeState((p) => ({
+                        ...p,
+                        location: { ...p.location, [axis]: val },
+                      }));
+                    }}
+                    className="w-full px-2 py-1.5 text-xs font-mono tabular-nums bg-[#121418] border border-white/15 rounded text-slate-100 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onChangeState((p) => ({
+                  ...p,
+                  location: { ...p.location, x: 0, y: 1.5, z: 0, rotX: 0, rotY: 0, rotZ: 0 },
+                }))
+              }
+              className="w-full py-1.5 text-xs font-medium bg-[#121418] hover:bg-white/5 border border-white/10 rounded text-slate-300 cursor-pointer"
+            >
+              Reset Locator to Origin (0, 1.5, 0)
+            </button>
+
+            <hr className="border-white/10" />
+
+            {/* World Direction 6-Axis */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-100">
+                    World Direction 6-Axis
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Moves locator spawner along cardinal 3D axes
+                  </p>
+                </div>
+                <div className="flex items-center gap-1">
+                  <label htmlFor="step-4-axis" className="text-[11px] text-slate-400">
+                    Blocks
+                  </label>
+                  <input
+                    id="step-4-axis"
+                    type="number"
+                    min={0.1}
+                    max={100}
+                    step={0.1}
+                    value={state.location.step4Axis}
+                    onChange={(e) =>
+                      onChangeState((p) => ({
+                        ...p,
+                        location: {
+                          ...p.location,
+                          step4Axis: clamp(parseFloat(e.target.value) || 0.1, 0.1, 100),
+                        },
+                      }))
+                    }
+                    className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border border-white/15 rounded text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { dir: 'Left', label: 'Move Left (-X)', icon: ArrowLeft },
+                    { dir: 'Right', label: 'Move Right (+X)', icon: ArrowRight },
+                    { dir: 'Up', label: 'Move Up (+Y)', icon: ArrowUp },
+                    { dir: 'Down', label: 'Move Down (-Y)', icon: ArrowDown },
+                    { dir: 'Forward', label: 'Move Forward (+Z)', icon: ArrowUp },
+                    { dir: 'Backward', label: 'Move Backward (-Z)', icon: ArrowDown },
+                  ] as { dir: SixAxisDirection; label: string; icon: React.ComponentType<{ className?: string }> }[]
+                ).map(({ dir, label, icon: Icon }) => (
+                  <button
+                    key={dir}
+                    type="button"
+                    onClick={() => onChangeState((p) => moveLocator6Axis(p, dir))}
+                    className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium bg-[#121418] hover:bg-sky-500/15 hover:border-sky-400 border border-white/10 rounded text-slate-200 transition-colors cursor-pointer"
+                    title={label}
+                  >
+                    <Icon className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <hr className="border-white/10" />
+
+            {/* World Direction Corner Axis */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-100">
+                  World Direction (Corner Axis)
+                </h3>
+                <div className="flex items-center gap-1">
+                  <label htmlFor="step-corner-axis" className="text-[11px] text-slate-400">
+                    Blocks
+                  </label>
+                  <input
+                    id="step-corner-axis"
+                    type="number"
+                    min={0.1}
+                    max={100}
+                    step={0.1}
+                    value={state.location.stepCornerAxis}
+                    onChange={(e) =>
+                      onChangeState((p) => ({
+                        ...p,
+                        location: {
+                          ...p.location,
+                          stepCornerAxis: clamp(parseFloat(e.target.value) || 0.1, 0.1, 100),
+                        },
+                      }))
+                    }
+                    className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border border-white/15 rounded text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { dir: 'Left Up', icon: ArrowUpLeft },
+                    { dir: 'Right Up', icon: ArrowUpRight },
+                    { dir: 'Left Down', icon: ArrowDownLeft },
+                    { dir: 'Right Down', icon: ArrowDownRight },
+                  ] as { dir: CornerAxisDirection; icon: React.ComponentType<{ className?: string }> }[]
+                ).map(({ dir, icon: Icon }) => (
+                  <button
+                    key={dir}
+                    type="button"
+                    onClick={() => onChangeState((p) => moveLocatorCornerAxis(p, dir))}
+                    className="flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium bg-[#121418] hover:bg-sky-500/15 hover:border-sky-400 border border-white/10 rounded text-slate-200 transition-colors cursor-pointer"
+                  >
+                    <Icon className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                    <span>Move {dir}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <hr className="border-white/10" />
+
+            {/* Emitter XYZ Gizmo Rotation */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-semibold text-slate-100">
+                Emitter Axis Rotation (Gizmo)
+              </h3>
+              {(['rotX', 'rotY', 'rotZ'] as const).map((rotKey) => (
+                <NumberSlider
+                  key={rotKey}
+                  id={`locator-${rotKey}`}
+                  label={rotKey.replace('rot', 'Axis ')}
+                  value={Math.round(state.location[rotKey])}
+                  min={-180}
+                  max={180}
+                  step={1}
+                  unit="°"
+                  onChange={(v) =>
+                    onChangeState((p) => ({
+                      ...p,
+                      location: { ...p.location, [rotKey]: clamp(v, -180, 180) },
+                    }))
+                  }
+                />
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </aside>
+  );
+};

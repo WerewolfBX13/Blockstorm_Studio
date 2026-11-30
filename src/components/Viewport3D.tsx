@@ -1,0 +1,1575 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  Repeat,
+  PlayCircle,
+  Axis3d,
+  Box,
+  User,
+  Camera,
+  Layers,
+  ChevronDown,
+} from 'lucide-react';
+import {
+  BlockEnvironment,
+  MobEntity,
+  ParticleProjectState,
+  ViewMode,
+} from '../types/particle';
+import {
+  DEFAULT_BLOCK_COLLIDERS,
+  DEFAULT_ENTITY_COLLIDERS,
+  ParticleSimulationEngine,
+  SimParticle,
+} from '../engine/particleKinematics';
+import {
+  getBuiltinFlipbookAssetUrl,
+  getBuiltinSingleAssetUrl,
+  renderBuiltinFlipbookCanvas,
+  renderBuiltinSpriteSheetCanvas,
+  renderBuiltinTextureCanvas,
+} from '../utils/proceduralTextures';
+import { soundSynth } from '../utils/soundSynth';
+
+interface Viewport3DProps {
+  state: ParticleProjectState;
+  particleLibrary: Record<string, ParticleProjectState>;
+  onChangeState: (updater: (prev: ParticleProjectState) => ParticleProjectState) => void;
+  onEventTriggered: (msg: string) => void;
+}
+
+const MAX_PARTICLES = 1000;
+
+// Reusable scratch math objects (zero GC inside render loop)
+const _pos = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _scale = new THREE.Vector3();
+const _mat4 = new THREE.Matrix4();
+const _color = new THREE.Color();
+const _euler = new THREE.Euler();
+
+const VIEW_MODES: { id: ViewMode; label: string; title?: string }[] = [
+  { id: 'default', label: 'Default' },
+  { id: 'quad', label: 'Quad View', title: 'Quad View (Front, Right, Up, Bottom)' },
+  { id: 'front_right', label: 'Front/Right' },
+  { id: 'front_left', label: 'Front/Left' },
+  { id: 'back_right', label: 'Back/Right' },
+  { id: 'back_left', label: 'Back/Left' },
+  { id: 'bottom_up', label: 'Bottom/Up' },
+];
+
+const BLOCK_ENVIRONMENTS: { id: BlockEnvironment; label: string }[] = [
+  { id: 'obstacles', label: 'Obstacles' },
+  { id: 'hollow_4x4', label: 'Hollow 4x4x4' },
+  { id: 'hollow_8x8', label: 'Hollow 8x8x8' },
+  { id: 'ground', label: 'Ground Only' },
+];
+
+const MOB_ENTITIES: { id: MobEntity; label: string }[] = [
+  { id: 'steve', label: 'Steve' },
+  { id: 'warden', label: 'Warden' },
+  { id: 'enderman', label: 'Enderman' },
+  { id: 'none', label: 'None' },
+];
+
+// Procedural Minecraft-style Steve model
+function buildSteveGroup(): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(0, 0, 2.2);
+
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: 0x6ba368,
+    roughness: 0.78,
+    metalness: 0.05,
+  });
+  const shirtMat = new THREE.MeshStandardMaterial({
+    color: 0x3b82a6,
+    roughness: 0.65,
+    metalness: 0.1,
+  });
+  const pantsMat = new THREE.MeshStandardMaterial({
+    color: 0x3f4a5c,
+    roughness: 0.85,
+    metalness: 0.05,
+  });
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+
+  const legGeo = new THREE.BoxGeometry(0.24, 0.72, 0.24);
+  const leftLeg = new THREE.Mesh(legGeo, pantsMat);
+  leftLeg.position.set(-0.13, 0.36, 0);
+  const rightLeg = new THREE.Mesh(legGeo, pantsMat);
+  rightLeg.position.set(0.13, 0.36, 0);
+
+  const torsoGeo = new THREE.BoxGeometry(0.5, 0.72, 0.26);
+  const torso = new THREE.Mesh(torsoGeo, shirtMat);
+  torso.position.set(0, 1.08, 0);
+
+  const armGeo = new THREE.BoxGeometry(0.2, 0.68, 0.22);
+  const leftArm = new THREE.Mesh(armGeo, skinMat);
+  leftArm.position.set(-0.36, 1.08, 0);
+  const rightArm = new THREE.Mesh(armGeo, skinMat);
+  rightArm.position.set(0.36, 1.08, 0);
+
+  const headGeo = new THREE.BoxGeometry(0.46, 0.46, 0.46);
+  const head = new THREE.Mesh(headGeo, skinMat);
+  head.position.set(0, 1.68, 0);
+
+  const eyeGeo = new THREE.BoxGeometry(0.08, 0.06, 0.04);
+  const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+  leftEye.position.set(-0.1, 1.7, -0.23);
+  const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+  rightEye.position.set(0.1, 1.7, -0.23);
+
+  group.add(leftLeg, rightLeg, torso, leftArm, rightArm, head, leftEye, rightEye);
+
+  const box = DEFAULT_ENTITY_COLLIDERS[0];
+  const cageGeo = new THREE.BoxGeometry(
+    box.maxX - box.minX,
+    box.maxY - box.minY,
+    box.maxZ - box.minZ
+  );
+  const edges = new THREE.EdgesGeometry(cageGeo);
+  const cageLines = new THREE.LineSegments(
+    edges,
+    new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.45 })
+  );
+  cageLines.position.set(0, (box.maxY - box.minY) / 2, 0);
+  group.add(cageLines);
+
+  return group;
+}
+
+// Procedural Minecraft Warden model (~3.5 blocks tall, sculk horns, ribcage)
+function buildWardenGroup(): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(0, 0, 2.2);
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x0a1f24,
+    roughness: 0.8,
+    metalness: 0.15,
+  });
+  const heartMat = new THREE.MeshStandardMaterial({
+    color: 0x05b2a0,
+    emissive: 0x00c7b3,
+    emissiveIntensity: 0.9,
+    roughness: 0.3,
+  });
+  const hornMat = new THREE.MeshStandardMaterial({
+    color: 0x0aa89c,
+    roughness: 0.4,
+  });
+
+  const legGeo = new THREE.BoxGeometry(0.45, 1.1, 0.45);
+  const leftLeg = new THREE.Mesh(legGeo, bodyMat);
+  leftLeg.position.set(-0.35, 0.55, 0);
+  const rightLeg = new THREE.Mesh(legGeo, bodyMat);
+  rightLeg.position.set(0.35, 0.55, 0);
+
+  const torsoGeo = new THREE.BoxGeometry(1.3, 1.3, 0.7);
+  const torso = new THREE.Mesh(torsoGeo, bodyMat);
+  torso.position.set(0, 1.75, 0);
+
+  const heartGeo = new THREE.BoxGeometry(0.35, 0.35, 0.1);
+  const heart = new THREE.Mesh(heartGeo, heartMat);
+  heart.position.set(0, 1.75, -0.36);
+
+  const ribGeo = new THREE.BoxGeometry(0.85, 0.08, 0.12);
+  const rib1 = new THREE.Mesh(ribGeo, hornMat);
+  rib1.position.set(0, 1.95, -0.36);
+  const rib2 = new THREE.Mesh(ribGeo, hornMat);
+  rib2.position.set(0, 1.55, -0.36);
+
+  const armGeo = new THREE.BoxGeometry(0.4, 1.4, 0.45);
+  const leftArm = new THREE.Mesh(armGeo, bodyMat);
+  leftArm.position.set(-0.9, 1.6, 0);
+  const rightArm = new THREE.Mesh(armGeo, bodyMat);
+  rightArm.position.set(0.9, 1.6, 0);
+
+  const headGeo = new THREE.BoxGeometry(0.85, 0.65, 0.65);
+  const head = new THREE.Mesh(headGeo, bodyMat);
+  head.position.set(0, 2.7, 0);
+
+  const hornGeo = new THREE.BoxGeometry(0.5, 0.35, 0.08);
+  const hornL = new THREE.Mesh(hornGeo, hornMat);
+  hornL.position.set(-0.65, 3.1, 0);
+  const hornR = new THREE.Mesh(hornGeo, hornMat);
+  hornR.position.set(0.65, 3.1, 0);
+
+  group.add(leftLeg, rightLeg, torso, heart, rib1, rib2, leftArm, rightArm, head, hornL, hornR);
+
+  // Warden Hitbox Cage
+  const cageGeo = new THREE.BoxGeometry(1.5, 3.5, 0.9);
+  const edges = new THREE.EdgesGeometry(cageGeo);
+  const cageLines = new THREE.LineSegments(
+    edges,
+    new THREE.LineBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.5 })
+  );
+  cageLines.position.set(0, 1.75, 0);
+  group.add(cageLines);
+
+  return group;
+}
+
+// Procedural Minecraft Enderman model (~2.9 blocks tall, slender black limbs, purple eyes)
+function buildEndermanGroup(): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(0, 0, 2.2);
+
+  const blackMat = new THREE.MeshStandardMaterial({
+    color: 0x111114,
+    roughness: 0.9,
+    metalness: 0.1,
+  });
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: 0xd946ef,
+    emissive: 0xc026d3,
+    emissiveIntensity: 1.0,
+    roughness: 0.2,
+  });
+
+  const legGeo = new THREE.BoxGeometry(0.12, 1.45, 0.12);
+  const leftLeg = new THREE.Mesh(legGeo, blackMat);
+  leftLeg.position.set(-0.1, 0.725, 0);
+  const rightLeg = new THREE.Mesh(legGeo, blackMat);
+  rightLeg.position.set(0.1, 0.725, 0);
+
+  const torsoGeo = new THREE.BoxGeometry(0.35, 0.65, 0.2);
+  const torso = new THREE.Mesh(torsoGeo, blackMat);
+  torso.position.set(0, 1.775, 0);
+
+  const armGeo = new THREE.BoxGeometry(0.1, 1.45, 0.1);
+  const leftArm = new THREE.Mesh(armGeo, blackMat);
+  leftArm.position.set(-0.25, 1.45, 0);
+  const rightArm = new THREE.Mesh(armGeo, blackMat);
+  rightArm.position.set(0.25, 1.45, 0);
+
+  const headGeo = new THREE.BoxGeometry(0.4, 0.4, 0.4);
+  const head = new THREE.Mesh(headGeo, blackMat);
+  head.position.set(0, 2.3, 0);
+
+  const eyeGeo = new THREE.BoxGeometry(0.08, 0.04, 0.04);
+  const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+  leftEye.position.set(-0.09, 2.32, -0.2);
+  const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+  rightEye.position.set(0.09, 2.32, -0.2);
+
+  group.add(leftLeg, rightLeg, torso, leftArm, rightArm, head, leftEye, rightEye);
+
+  // Enderman Hitbox Cage
+  const cageGeo = new THREE.BoxGeometry(0.6, 2.9, 0.6);
+  const edges = new THREE.EdgesGeometry(cageGeo);
+  const cageLines = new THREE.LineSegments(
+    edges,
+    new THREE.LineBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.5 })
+  );
+  cageLines.position.set(0, 1.45, 0);
+  group.add(cageLines);
+
+  return group;
+}
+
+// Procedural Hollow Enclosure Cube for Bounding Box testing (4x4x4 or 8x8x8)
+function buildHollowCubeGroup(size: 4 | 8): THREE.Group {
+  const group = new THREE.Group();
+  const half = size / 2;
+
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: size === 4 ? 0x0284c7 : 0xd97706,
+    transparent: true,
+    opacity: 0.12,
+    roughness: 0.3,
+    metalness: 0.1,
+    side: THREE.DoubleSide,
+  });
+  const boxGeo = new THREE.BoxGeometry(size, size, size);
+  const boxMesh = new THREE.Mesh(boxGeo, wallMat);
+  boxMesh.position.set(0, half, 0);
+  group.add(boxMesh);
+
+  const wireMat = new THREE.LineBasicMaterial({
+    color: size === 4 ? 0x38bdf8 : 0xfbbf24,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const wireEdges = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), wireMat);
+  wireEdges.position.set(0, half, 0);
+  group.add(wireEdges);
+
+  const innerGrid = new THREE.GridHelper(size, size, size === 4 ? 0x38bdf8 : 0xfbbf24, 0x1e293b);
+  innerGrid.position.set(0, 0.01, 0);
+  group.add(innerGrid);
+
+  return group;
+}
+
+export const Viewport3D: React.FC<Viewport3DProps> = ({
+  state,
+  particleLibrary,
+  onChangeState,
+  onEventTriggered,
+}) => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const stateRef = useRef(state);
+  const libraryRef = useRef(particleLibrary);
+  const onChangeRef = useRef(onChangeState);
+  const onEventRef = useRef(onEventTriggered);
+
+  stateRef.current = state;
+  libraryRef.current = particleLibrary;
+  onChangeRef.current = onChangeState;
+  onEventRef.current = onEventTriggered;
+
+  const engineRef = useRef<ParticleSimulationEngine>(new ParticleSimulationEngine());
+  const [activeCount, setActiveCount] = useState(0);
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [activePaneOverlays, setActivePaneOverlays] = useState<
+    { id: string; name: string; screenRect: { top: string; left: string; width: string; height: string } }[]
+  >([]);
+
+  const cameraControlsRef = useRef<{
+    resetCamera: () => void;
+  } | null>(null);
+
+  // Mount Three.js once
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const isSoftwareGl = (() => {
+      try {
+        const probeCanvas = document.createElement('canvas');
+        const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param));
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglError('WebGL context unavailable in this browser.');
+      return;
+    }
+
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
+
+    container.appendChild(renderer.domElement);
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglError('WebGL context lost. Attempting restore...');
+    };
+    const handleContextRestored = () => {
+      setWebglError(null);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x111318);
+    scene.fog = new THREE.FogExp2(0x111318, 0.032);
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmremGenerator.dispose();
+
+    // Primary Perspective Camera
+    const defaultCamera = new THREE.PerspectiveCamera(
+      50,
+      (container.clientWidth || 800) / (container.clientHeight || 600),
+      0.1,
+      120
+    );
+    defaultCamera.position.set(5.2, 4.2, 6.2);
+
+    const defaultOrbit = new OrbitControls(defaultCamera, renderer.domElement);
+    defaultOrbit.enableDamping = !isSoftwareGl;
+    defaultOrbit.dampingFactor = 0.07;
+    defaultOrbit.target.set(0, 1.3, 0);
+    defaultOrbit.minDistance = 2;
+    defaultOrbit.maxDistance = 28;
+    defaultOrbit.maxPolarAngle = Math.PI * 0.49;
+
+    // View Cameras for Multi-Pane Rendering with Independent Orbit Controls
+    const makeOrthoOrPerspCamera = (pos: [number, number, number], target: [number, number, number], up = [0, 1, 0]) => {
+      const cam = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+      cam.position.set(...pos);
+      cam.up.set(up[0], up[1], up[2]);
+      cam.lookAt(target[0], target[1], target[2]);
+      const orb = new OrbitControls(cam, renderer.domElement);
+      orb.enableDamping = !isSoftwareGl;
+      orb.dampingFactor = 0.07;
+      orb.target.set(target[0], target[1], target[2]);
+      orb.minDistance = 2;
+      orb.maxDistance = 35;
+      return { cam, orb };
+    };
+
+    const frontView = makeOrthoOrPerspCamera([0, 1.5, 8.5], [0, 1.5, 0]);
+    const rightView = makeOrthoOrPerspCamera([8.5, 1.5, 0], [0, 1.5, 0]);
+    const leftView = makeOrthoOrPerspCamera([-8.5, 1.5, 0], [0, 1.5, 0]);
+    const backView = makeOrthoOrPerspCamera([0, 1.5, -8.5], [0, 1.5, 0]);
+    const topView = makeOrthoOrPerspCamera([0, 9.5, 0.001], [0, 1.5, 0], [0, 0, -1]);
+    const bottomView = makeOrthoOrPerspCamera([0, -7.5, 0.001], [0, 1.5, 0], [0, 0, 1]);
+
+    const allControls = [
+      defaultOrbit,
+      frontView.orb,
+      rightView.orb,
+      leftView.orb,
+      backView.orb,
+      topView.orb,
+      bottomView.orb,
+    ];
+
+    // Pointer event handling for independent orbit controls per pane
+    const handlePointerDown = (e: PointerEvent) => {
+      if (stateRef.current.viewMode === 'default') {
+        defaultOrbit.enabled = true;
+        allControls.forEach((c) => {
+          if (c !== defaultOrbit) c.enabled = false;
+        });
+        return;
+      }
+      const rect = renderer.domElement.getBoundingClientRect();
+      const px = (e.clientX - rect.left) / rect.width;
+      const py = (e.clientY - rect.top) / rect.height; // 0 (top) to 1 (bottom)
+
+      // Get current layout panes to determine which controls to activate
+      const currentMode = stateRef.current.viewMode;
+      const activate = (orb: OrbitControls) => {
+        allControls.forEach((c) => (c.enabled = c === orb));
+      };
+
+      if (currentMode === 'quad') {
+        if (px < 0.5 && py < 0.5) activate(frontView.orb);
+        else if (px >= 0.5 && py < 0.5) activate(rightView.orb);
+        else if (px < 0.5 && py >= 0.5) activate(topView.orb);
+        else activate(bottomView.orb);
+      } else {
+        // Dual view modes (left half vs right half)
+        const isLeftPane = px < 0.5;
+        switch (currentMode) {
+          case 'front_right':
+            activate(isLeftPane ? frontView.orb : rightView.orb);
+            break;
+          case 'front_left':
+            activate(isLeftPane ? frontView.orb : leftView.orb);
+            break;
+          case 'back_right':
+            activate(isLeftPane ? backView.orb : rightView.orb);
+            break;
+          case 'back_left':
+            activate(isLeftPane ? backView.orb : leftView.orb);
+            break;
+          case 'bottom_up':
+            activate(isLeftPane ? bottomView.orb : topView.orb);
+            break;
+          default:
+            activate(defaultOrbit);
+            break;
+        }
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', handlePointerDown);
+
+    // 3-Point Studio Lighting
+    const hemi = new THREE.HemisphereLight(0xa5c4ff, 0x1c1e26, 0.75);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.5);
+    keyLight.position.set(6, 10, 5);
+    keyLight.castShadow = !isSoftwareGl;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
+    rimLight.position.set(-6, 4, -6);
+    scene.add(rimLight);
+
+    // Blockbench-style 16x16 Minecraft block grid floor
+    const floorGeo = new THREE.PlaneGeometry(16, 16);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x161920,
+      roughness: 0.9,
+      metalness: 0.05,
+    });
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.position.y = -0.02;
+    floorMesh.receiveShadow = !isSoftwareGl;
+    scene.add(floorMesh);
+
+    const grid = new THREE.GridHelper(16, 16, 0x38bdf8, 0x242934);
+    grid.position.y = 0;
+    scene.add(grid);
+
+    // World Origin Axes Helper
+    const originAxes = new THREE.AxesHelper(1.25);
+    originAxes.position.y = 0.005;
+    scene.add(originAxes);
+
+    // Sample Block Obstacles Colliders Group
+    const obstaclesGroup = new THREE.Group();
+    const blockMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.75,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.65,
+    });
+    const edgeMat = new THREE.LineBasicMaterial({ color: 0x64748b });
+
+    for (const box of DEFAULT_BLOCK_COLLIDERS) {
+      if (box.maxY <= 0) continue; // skip ground slab mesh
+      const w = box.maxX - box.minX;
+      const h = box.maxY - box.minY;
+      const d = box.maxZ - box.minZ;
+      const bGeo = new THREE.BoxGeometry(w, h, d);
+      const bMesh = new THREE.Mesh(bGeo, blockMat);
+      bMesh.position.set(
+        (box.minX + box.maxX) / 2,
+        (box.minY + box.maxY) / 2,
+        (box.minZ + box.maxZ) / 2
+      );
+      bMesh.castShadow = !isSoftwareGl;
+      bMesh.receiveShadow = !isSoftwareGl;
+      const bEdges = new THREE.LineSegments(new THREE.EdgesGeometry(bGeo), edgeMat);
+      bMesh.add(bEdges);
+      obstaclesGroup.add(bMesh);
+    }
+    scene.add(obstaclesGroup);
+
+    // Hollow 4x4x4 Cube Mesh Group
+    const hollow4Group = buildHollowCubeGroup(4);
+    scene.add(hollow4Group);
+
+    // Hollow 8x8x8 Cube Mesh Group
+    const hollow8Group = buildHollowCubeGroup(8);
+    scene.add(hollow8Group);
+
+    // Mob Entity Groups (Steve, Warden, Enderman)
+    const steveGroup = buildSteveGroup();
+    const wardenGroup = buildWardenGroup();
+    const endermanGroup = buildEndermanGroup();
+    scene.add(steveGroup);
+    scene.add(wardenGroup);
+    scene.add(endermanGroup);
+
+    // Locator Spawner Object + Gizmo Target
+    const locatorGroup = new THREE.Group();
+    const coreGeo = new THREE.OctahedronGeometry(0.16, 0);
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.8,
+      roughness: 0.25,
+      metalness: 0.3,
+    });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    const locatorRingGeo = new THREE.TorusGeometry(0.28, 0.015, 8, 28);
+    const locatorRingMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    const locatorRing = new THREE.Mesh(locatorRingGeo, locatorRingMat);
+    locatorRing.rotation.x = Math.PI / 2;
+
+    const facingArrow = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, 0),
+      0.75,
+      0x34d399,
+      0.16,
+      0.1
+    );
+    locatorGroup.add(coreMesh, locatorRing, facingArrow);
+    scene.add(locatorGroup);
+
+    // Interactive XYZ Rotation Gizmo (TransformControls)
+    const transformControls = new TransformControls(defaultCamera, renderer.domElement);
+    transformControls.setMode('rotate');
+    transformControls.setSize(0.85);
+    transformControls.attach(locatorGroup);
+    const gizmoHelper = transformControls.getHelper();
+    scene.add(gizmoHelper);
+
+    transformControls.addEventListener('dragging-changed', (event) => {
+      defaultOrbit.enabled = !event.value;
+    });
+
+    transformControls.addEventListener('objectChange', () => {
+      const deg = 180 / Math.PI;
+      const rx = Math.round(locatorGroup.rotation.x * deg);
+      const ry = Math.round(locatorGroup.rotation.y * deg);
+      const rz = Math.round(locatorGroup.rotation.z * deg);
+      onChangeRef.current((prev) => ({
+        ...prev,
+        location: {
+          ...prev.location,
+          rotX: rx,
+          rotY: ry,
+          rotZ: rz,
+        },
+      }));
+    });
+
+    // Per-Layer Instanced Billboarded Particle Meshes (isolates root & chained custom/builtin textures)
+    const VERTEX_SHADER = `
+      attribute float aAlpha;
+      attribute vec4 aUvRect;
+      attribute vec3 aColor;
+      varying vec2 vUv;
+      varying float vAlpha;
+      varying vec3 vColor;
+
+      void main() {
+        vAlpha = aAlpha;
+        vColor = aColor;
+        vUv = uv * aUvRect.zw + aUvRect.xy;
+
+        vec4 worldCenter = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float scaleX = length(instanceMatrix[0].xyz);
+        float scaleY = length(instanceMatrix[1].xyz);
+
+        vec4 mvPosition = viewMatrix * worldCenter;
+        mvPosition.xy += position.xy * vec2(scaleX, scaleY);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `;
+
+    const FRAGMENT_SHADER = `
+      uniform sampler2D uMap;
+      varying vec2 vUv;
+      varying float vAlpha;
+      varying vec3 vColor;
+
+      void main() {
+        vec4 tex = texture2D(uMap, vUv);
+        float alpha = tex.a * vAlpha;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(tex.rgb * vColor, alpha);
+      }
+    `;
+
+    interface TextureLayer {
+      signature: string;
+      tex: THREE.Texture;
+      geo: THREE.PlaneGeometry;
+      alphaAttr: THREE.InstancedBufferAttribute;
+      uvRectAttr: THREE.InstancedBufferAttribute;
+      colorAttr: THREE.InstancedBufferAttribute;
+      mat: THREE.ShaderMaterial;
+      mesh: THREE.InstancedMesh;
+      bucket: SimParticle[];
+      lastUsedFrame: number;
+    }
+
+    const textureLayers = new Map<string, TextureLayer>();
+    let frameCounter = 0;
+
+    const getTextureSignature = (texState: ParticleProjectState['texture']): string => {
+      if (texState.mode === 'flipbook') {
+        const src = texState.flipbook.dataUrl
+          ? `custom:${texState.flipbook.dataUrl.slice(0, 96)}:${texState.flipbook.dataUrl.length}`
+          : `builtin_fb:${texState.flipbook.presetId || 'energy_pulse'}`;
+        return `fb|${texState.blendMode}|${texState.flipbook.columns}x${texState.flipbook.rows}|${src}`;
+      }
+      if (texState.mode === 'spritesheet') {
+        const src = texState.spritesheet.dataUrl ? texState.spritesheet.dataUrl.slice(0, 96) + ':' + texState.spritesheet.dataUrl.length : 'builtin_ss';
+        return `ss|${texState.blendMode}|${texState.spritesheet.columns}x${texState.spritesheet.rows}|${src}`;
+      }
+      const src = texState.customDataUrl ? `custom:${texState.customDataUrl.slice(0, 96)}:${texState.customDataUrl.length}` : `builtin:${texState.presetId}`;
+      return `single|${texState.blendMode}|${src}`;
+    };
+
+    const disposeLayer = (layer: TextureLayer) => {
+      scene.remove(layer.mesh);
+      layer.geo.dispose();
+      layer.mat.dispose();
+      layer.tex.dispose();
+    };
+
+    const createTextureForConfig = (
+      texState: ParticleProjectState['texture'],
+      onReady: (loaded: THREE.Texture) => void
+    ): THREE.Texture => {
+      const configureTex = (t: THREE.Texture) => {
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.minFilter = THREE.NearestFilter;
+        t.magFilter = THREE.NearestFilter;
+        t.needsUpdate = true;
+        return t;
+      };
+
+      if (texState.mode === 'flipbook') {
+        const flipUrl =
+          texState.flipbook.dataUrl || getBuiltinFlipbookAssetUrl(texState.flipbook.presetId);
+        if (flipUrl) {
+          const placeholder = configureTex(
+            new THREE.CanvasTexture(
+              renderBuiltinFlipbookCanvas(texState.flipbook.columns, texState.flipbook.rows, 16)
+            )
+          );
+          const img = new Image();
+          img.onload = () => onReady(configureTex(new THREE.Texture(img)));
+          img.src = flipUrl;
+          return placeholder;
+        }
+        return configureTex(
+          new THREE.CanvasTexture(
+            renderBuiltinFlipbookCanvas(texState.flipbook.columns, texState.flipbook.rows, 32)
+          )
+        );
+      }
+
+      if (texState.mode === 'spritesheet') {
+        if (texState.spritesheet.dataUrl) {
+          const placeholder = configureTex(
+            new THREE.CanvasTexture(
+              renderBuiltinSpriteSheetCanvas(texState.spritesheet.columns, texState.spritesheet.rows, 16)
+            )
+          );
+          const img = new Image();
+          img.onload = () => onReady(configureTex(new THREE.Texture(img)));
+          img.src = texState.spritesheet.dataUrl;
+          return placeholder;
+        }
+        return configureTex(
+          new THREE.CanvasTexture(
+            renderBuiltinSpriteSheetCanvas(
+              texState.spritesheet.columns,
+              texState.spritesheet.rows,
+              32
+            )
+          )
+        );
+      }
+
+      const singleUrl = texState.customDataUrl || getBuiltinSingleAssetUrl(texState.presetId);
+      if (singleUrl) {
+        const placeholder = configureTex(
+          new THREE.CanvasTexture(renderBuiltinTextureCanvas(texState.presetId || 'soft_glow', 32))
+        );
+        const img = new Image();
+        img.onload = () => onReady(configureTex(new THREE.Texture(img)));
+        img.src = singleUrl;
+        return placeholder;
+      }
+
+      return configureTex(new THREE.CanvasTexture(renderBuiltinTextureCanvas(texState.presetId, 64)));
+    };
+
+    const getOrCreateLayer = (texState: ParticleProjectState['texture']): TextureLayer => {
+      const sig = getTextureSignature(texState);
+      const existing = textureLayers.get(sig);
+      if (existing) {
+        existing.lastUsedFrame = frameCounter;
+        return existing;
+      }
+
+      // Evict oldest unused layer if cache exceeds 14 distinct textures
+      if (textureLayers.size >= 14) {
+        let oldestKey: string | null = null;
+        let oldestFrame = Infinity;
+        for (const [k, v] of textureLayers.entries()) {
+          if (v.lastUsedFrame < oldestFrame) {
+            oldestFrame = v.lastUsedFrame;
+            oldestKey = k;
+          }
+        }
+        if (oldestKey) {
+          const oldLayer = textureLayers.get(oldestKey)!;
+          textureLayers.delete(oldestKey);
+          disposeLayer(oldLayer);
+        }
+      }
+
+      const geo = new THREE.PlaneGeometry(1, 1);
+      const alphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES), 1);
+      alphaAttr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('aAlpha', alphaAttr);
+
+      const uvRectAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4);
+      uvRectAttr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('aUvRect', uvRectAttr);
+
+      const colorAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 3), 3);
+      colorAttr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('aColor', colorAttr);
+
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uMap: { value: null },
+        },
+        vertexShader: VERTEX_SHADER,
+        fragmentShader: FRAGMENT_SHADER,
+        transparent: true,
+        depthWrite: false,
+        blending: texState.blendMode === 'add' ? THREE.AdditiveBlending : THREE.NormalBlending,
+      });
+
+      const layer: TextureLayer = {
+        signature: sig,
+        tex: null as unknown as THREE.Texture,
+        geo,
+        alphaAttr,
+        uvRectAttr,
+        colorAttr,
+        mat,
+        mesh: new THREE.InstancedMesh(geo, mat, MAX_PARTICLES),
+        bucket: [],
+        lastUsedFrame: frameCounter,
+      };
+
+      layer.mesh.frustumCulled = false;
+      layer.mesh.count = 0;
+
+      layer.tex = createTextureForConfig(texState, (loadedTex) => {
+        if (disposed) {
+          loadedTex.dispose();
+          return;
+        }
+        if (layer.tex && layer.tex !== loadedTex) {
+          layer.tex.dispose();
+        }
+        layer.tex = loadedTex;
+        layer.mat.uniforms.uMap.value = loadedTex;
+      });
+      layer.mat.uniforms.uMap.value = layer.tex;
+
+      scene.add(layer.mesh);
+      textureLayers.set(sig, layer);
+      return layer;
+    };
+
+    // Pre-create initial layer
+    getOrCreateLayer(stateRef.current.texture);
+
+    cameraControlsRef.current = {
+      resetCamera: () => {
+        defaultCamera.position.set(5.2, 4.2, 6.2);
+        defaultOrbit.target.set(0, 1.3, 0);
+        defaultOrbit.update();
+        frontView.cam.position.set(0, 1.5, 8.5);
+        frontView.orb.target.set(0, 1.5, 0);
+        frontView.orb.update();
+        rightView.cam.position.set(8.5, 1.5, 0);
+        rightView.orb.target.set(0, 1.5, 0);
+        rightView.orb.update();
+        leftView.cam.position.set(-8.5, 1.5, 0);
+        leftView.orb.target.set(0, 1.5, 0);
+        leftView.orb.update();
+        backView.cam.position.set(0, 1.5, -8.5);
+        backView.orb.target.set(0, 1.5, 0);
+        backView.orb.update();
+        topView.cam.position.set(0, 9.5, 0.001);
+        topView.orb.target.set(0, 1.5, 0);
+        topView.orb.update();
+        bottomView.cam.position.set(0, -7.5, 0.001);
+        bottomView.orb.target.set(0, 1.5, 0);
+        bottomView.orb.update();
+      },
+    };
+
+    if (!isSoftwareGl) {
+      renderer.compile(scene, defaultCamera);
+    }
+
+    const handleResize = () => {
+      if (!container) return;
+      const w = container.clientWidth || 800;
+      const h = container.clientHeight || 600;
+      defaultCamera.aspect = w / h;
+      defaultCamera.updateProjectionMatrix();
+      [frontView, rightView, leftView, backView, topView, bottomView].forEach((v) => {
+        v.cam.aspect = (w / 2) / (h / 2);
+        v.cam.updateProjectionMatrix();
+      });
+      renderer.setSize(w, h);
+    };
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(container);
+
+    // Simulation + Render Loop
+    let frameId = 0;
+    let disposed = false;
+    let lastTime = performance.now();
+    let lastUiSync = 0;
+    let lastViewMode: ViewMode = 'default';
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+      gl.flush();
+      const poll = () => {
+        if (disposed) return;
+        const status = sync && gl.getSyncParameter ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+        if (status === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync && gl.deleteSync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    function tick() {
+      if (disposed) return;
+      frameCounter += 1;
+
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const cur = stateRef.current;
+
+      // Sync Environment Meshes Visibility
+      const showBlocks = cur.showBlockColliders;
+      obstaclesGroup.visible = showBlocks && cur.blockEnvironment === 'obstacles';
+      hollow4Group.visible = showBlocks && cur.blockEnvironment === 'hollow_4x4';
+      hollow8Group.visible = showBlocks && cur.blockEnvironment === 'hollow_8x8';
+
+      // Sync Mob Entities Visibility
+      const showEntity = cur.showEntityCollider;
+      steveGroup.visible = showEntity && cur.mobEntity === 'steve';
+      wardenGroup.visible = showEntity && cur.mobEntity === 'warden';
+      endermanGroup.visible = showEntity && cur.mobEntity === 'enderman';
+
+      // Gizmo Visibility
+      transformControls.enabled = cur.gizmoEnabled && cur.viewMode === 'default';
+      gizmoHelper.visible = cur.gizmoEnabled && cur.viewMode === 'default';
+
+      if (!transformControls.dragging) {
+        locatorGroup.position.set(cur.location.x, cur.location.y, cur.location.z);
+        locatorGroup.rotation.set(
+          (cur.location.rotX * Math.PI) / 180,
+          (cur.location.rotY * Math.PI) / 180,
+          (cur.location.rotZ * Math.PI) / 180
+        );
+      }
+
+      // Sync Facing Direction arrow
+      const yaw = (cur.speed.facingYaw * Math.PI) / 180;
+      const pitch = (cur.speed.facingPitch * Math.PI) / 180;
+      const showFacing =
+        cur.useCustomDirections && cur.customDirections.includes('Facing Direction');
+      facingArrow.visible = showFacing;
+      if (showFacing) {
+        _pos.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).normalize();
+        facingArrow.setDirection(_pos);
+      }
+
+      // Advance particle simulation with isolated per-layer SFX & Event routing
+      engineRef.current.step(
+        dt,
+        cur,
+        {
+          onSpawn: (_x, _y, _z, sourceConfig) => {
+            const cfg = sourceConfig || cur;
+            if (!cur.sound.muted && cfg.sound.spawnSound.enabled) {
+              if (cfg.sound.spawnSound.dataUrl) {
+                soundSynth.playDataUrl(cfg.sound.spawnSound.dataUrl);
+              } else {
+                soundSynth.playBuiltin(cfg.sound.spawnSound.presetId);
+              }
+            }
+            if (cfg.events.atSpawn.playSfx.enabled) {
+              onEventRef.current(`At Spawn: SFX (${cfg.events.atSpawn.playSfx.name})`);
+              if (!cur.sound.muted) {
+                if (cfg.events.atSpawn.playSfx.dataUrl) {
+                  soundSynth.playDataUrl(cfg.events.atSpawn.playSfx.dataUrl);
+                } else {
+                  soundSynth.playBuiltin('crystal');
+                }
+              }
+            }
+          },
+          onLifetime: (_x, _y, _z, sourceConfig) => {
+            const cfg = sourceConfig || cur;
+            if (
+              cfg.events.atLifetime.playSfx.enabled ||
+              cfg.events.atLifetime.spawnParticle.enabled ||
+              cfg.events.atLifetime.evolve.enabled
+            ) {
+              const detail = cfg.events.atLifetime.spawnParticle.enabled
+                ? cfg.events.atLifetime.spawnParticle.name
+                : cfg.events.atLifetime.evolve.enabled
+                  ? cfg.events.atLifetime.evolve.name
+                  : cfg.events.atLifetime.playSfx.name;
+              onEventRef.current(`At Lifetime -> ${detail}`);
+              if (!cur.sound.muted && cfg.events.atLifetime.playSfx.enabled) {
+                if (cfg.events.atLifetime.playSfx.dataUrl) {
+                  soundSynth.playDataUrl(cfg.events.atLifetime.playSfx.dataUrl);
+                } else {
+                  soundSynth.playBuiltin('whoosh');
+                }
+              }
+            }
+          },
+          onCollision: (_x, _y, _z, kind, sourceConfig) => {
+            const cfg = sourceConfig || cur;
+            if (!cur.sound.muted && cfg.sound.collisionSound.enabled) {
+              const allow =
+                (kind === 'block' && cfg.sound.collisionSound.triggerOnBlock) ||
+                (kind === 'entity' && cfg.sound.collisionSound.triggerOnEntity);
+              if (allow) {
+                if (cfg.sound.collisionSound.dataUrl) {
+                  soundSynth.playDataUrl(cfg.sound.collisionSound.dataUrl);
+                } else {
+                  soundSynth.playBuiltin(cfg.sound.collisionSound.presetId);
+                }
+              }
+            }
+            if (
+              cfg.events.atCollision.playSfx.enabled ||
+              cfg.events.atCollision.spawnParticle.enabled ||
+              cfg.events.atCollision.evolve.enabled
+            ) {
+              const detail = cfg.events.atCollision.spawnParticle.enabled
+                ? cfg.events.atCollision.spawnParticle.name
+                : cfg.events.atCollision.evolve.enabled
+                  ? cfg.events.atCollision.evolve.name
+                  : 'Impact';
+              onEventRef.current(`At Collision (${kind}) -> ${detail}`);
+              if (!cur.sound.muted && cfg.events.atCollision.playSfx.enabled) {
+                if (cfg.events.atCollision.playSfx.dataUrl) {
+                  soundSynth.playDataUrl(cfg.events.atCollision.playSfx.dataUrl);
+                } else {
+                  soundSynth.playBuiltin('thud');
+                }
+              }
+            }
+          },
+          onDeath: (_x, _y, _z, sourceConfig) => {
+            const cfg = sourceConfig || cur;
+            if (
+              cfg.events.atDeath.playSfx.enabled ||
+              cfg.events.atDeath.spawnParticle.enabled ||
+              cfg.events.atDeath.evolve.enabled
+            ) {
+              const detail = cfg.events.atDeath.spawnParticle.enabled
+                ? cfg.events.atDeath.spawnParticle.name
+                : cfg.events.atDeath.evolve.enabled
+                  ? cfg.events.atDeath.evolve.name
+                  : 'Expire';
+              onEventRef.current(`At Death -> ${detail}`);
+              if (!cur.sound.muted && cfg.events.atDeath.playSfx.enabled) {
+                if (cfg.events.atDeath.playSfx.dataUrl) {
+                  soundSynth.playDataUrl(cfg.events.atDeath.playSfx.dataUrl);
+                } else {
+                  soundSynth.playBuiltin('pop');
+                }
+              }
+            }
+          },
+        },
+        undefined,
+        libraryRef.current
+      );
+
+      // Clear per-layer buckets
+      for (const layer of textureLayers.values()) {
+        layer.bucket.length = 0;
+        layer.mesh.count = 0;
+      }
+
+      // Ensure root texture layer stays warm even when 0 particles active
+      getOrCreateLayer(cur.texture);
+
+      // Bucket particles by their own isolated texture config signature
+      const list = engineRef.current.particles;
+      const count = Math.min(list.length, MAX_PARTICLES);
+      for (let i = 0; i < count; i++) {
+        const p = list[i];
+        const layer = getOrCreateLayer(p.config.texture);
+        layer.bucket.push(p);
+      }
+
+      // Populate InstancedMesh attributes per texture layer
+      for (const layer of textureLayers.values()) {
+        const bLen = Math.min(layer.bucket.length, MAX_PARTICLES);
+        layer.mesh.count = bLen;
+        if (bLen === 0) continue;
+
+        for (let i = 0; i < bLen; i++) {
+          const p = layer.bucket[i];
+          const texCfg = p.config.texture;
+          const texMode = texCfg.mode;
+          const fbCols = Math.max(1, texCfg.flipbook.columns);
+          const fbRows = Math.max(1, texCfg.flipbook.rows);
+          const ssCols = Math.max(1, texCfg.spritesheet.columns);
+          const ssRows = Math.max(1, texCfg.spritesheet.rows);
+
+          _pos.set(p.x, p.y, p.z);
+          _euler.set(0, 0, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(p.size, p.size, p.size);
+          _mat4.compose(_pos, _quat, _scale);
+          layer.mesh.setMatrixAt(i, _mat4);
+
+          _color.set(p.tintHex);
+          layer.colorAttr.setXYZ(i, _color.r, _color.g, _color.b);
+          layer.alphaAttr.setX(i, p.alpha);
+
+          if (texMode === 'flipbook') {
+            const total = fbCols * fbRows;
+            const rawFrame = texCfg.flipbook.stretchToLifetime
+              ? Math.floor((p.age / p.lifetime) * total)
+              : Math.floor(p.age * texCfg.flipbook.fps);
+            const frame = texCfg.flipbook.loop
+              ? rawFrame % total
+              : Math.min(total - 1, rawFrame);
+            const col = frame % fbCols;
+            const row = Math.floor(frame / fbCols);
+            layer.uvRectAttr.setXYZW(
+              i,
+              col / fbCols,
+              1 - (row + 1) / fbRows,
+              1 / fbCols,
+              1 / fbRows
+            );
+          } else if (texMode === 'spritesheet') {
+            const total = ssCols * ssRows;
+            const frame = texCfg.spritesheet.animateFrames
+              ? Math.floor(p.age * 10) % total
+              : texCfg.spritesheet.frameIndex % total;
+            const col = frame % ssCols;
+            const row = Math.floor(frame / ssCols);
+            layer.uvRectAttr.setXYZW(
+              i,
+              col / ssCols,
+              1 - (row + 1) / ssRows,
+              1 / ssCols,
+              1 / ssRows
+            );
+          } else {
+            layer.uvRectAttr.setXYZW(i, 0, 0, 1, 1);
+          }
+        }
+
+        layer.mesh.instanceMatrix.needsUpdate = true;
+        layer.colorAttr.needsUpdate = true;
+        layer.alphaAttr.needsUpdate = true;
+        layer.uvRectAttr.needsUpdate = true;
+      }
+
+      if (now - lastUiSync > 140) {
+        lastUiSync = now;
+        setActiveCount(count);
+      }
+
+      // Update Screen Overlay Labels when ViewMode changes
+      if (cur.viewMode !== lastViewMode) {
+        lastViewMode = cur.viewMode;
+        if (cur.viewMode === 'default') {
+          setActivePaneOverlays([]);
+        } else if (cur.viewMode === 'quad') {
+          setActivePaneOverlays([
+            { id: 'p0', name: 'Front [Z+]', screenRect: { top: '0%', left: '0%', width: '50%', height: '50%' } },
+            { id: 'p1', name: 'Right [X+]', screenRect: { top: '0%', left: '50%', width: '50%', height: '50%' } },
+            { id: 'p2', name: 'Top / Up [Y+]', screenRect: { top: '50%', left: '0%', width: '50%', height: '50%' } },
+            { id: 'p3', name: 'Bottom [Y-]', screenRect: { top: '50%', left: '50%', width: '50%', height: '50%' } },
+          ]);
+        } else {
+          const pairNames: Record<string, [string, string]> = {
+            front_right: ['Front [Z+]', 'Right [X+]'],
+            front_left: ['Front [Z+]', 'Left [X-]'],
+            back_right: ['Back [Z-]', 'Right [X+]'],
+            back_left: ['Back [Z-]', 'Left [X-]'],
+            bottom_up: ['Bottom [Y-]', 'Top / Up [Y+]'],
+          };
+          const names = pairNames[cur.viewMode] || ['View 1', 'View 2'];
+          setActivePaneOverlays([
+            { id: 'p0', name: names[0], screenRect: { top: '0%', left: '0%', width: '50%', height: '100%' } },
+            { id: 'p1', name: names[1], screenRect: { top: '0%', left: '50%', width: '50%', height: '100%' } },
+          ]);
+        }
+      }
+
+      // View Rendering (Single Viewport vs Split-Screen Scissor Views)
+      const w = container ? container.clientWidth || 800 : 800;
+      const h = container ? container.clientHeight || 600 : 600;
+
+      if (cur.viewMode === 'default') {
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, w, h);
+        defaultOrbit.update();
+        renderer.render(scene, defaultCamera);
+      } else {
+        renderer.setScissorTest(true);
+
+        const renderPane = (
+          cam: THREE.PerspectiveCamera,
+          orb: OrbitControls,
+          xNorm: number,
+          yBottomNorm: number,
+          wNorm: number,
+          hNorm: number
+        ) => {
+          const px = Math.floor(xNorm * w);
+          const py = Math.floor(yBottomNorm * h);
+          const pw = Math.floor(wNorm * w);
+          const ph = Math.floor(hNorm * h);
+
+          cam.aspect = pw / Math.max(1, ph);
+          cam.updateProjectionMatrix();
+
+          renderer.setScissor(px, py, pw, ph);
+          renderer.setViewport(px, py, pw, ph);
+          orb.update();
+          renderer.render(scene, cam);
+        };
+
+        if (cur.viewMode === 'quad') {
+          // Quad View: Top-Left (Front), Top-Right (Right), Bottom-Left (Top), Bottom-Right (Bottom)
+          renderPane(frontView.cam, frontView.orb, 0, 0.5, 0.5, 0.5);
+          renderPane(rightView.cam, rightView.orb, 0.5, 0.5, 0.5, 0.5);
+          renderPane(topView.cam, topView.orb, 0, 0, 0.5, 0.5);
+          renderPane(bottomView.cam, bottomView.orb, 0.5, 0, 0.5, 0.5);
+        } else {
+          // 2-Pane Split Views
+          const leftCam =
+            cur.viewMode === 'front_right' || cur.viewMode === 'front_left'
+              ? frontView
+              : cur.viewMode === 'back_right' || cur.viewMode === 'back_left'
+                ? backView
+                : bottomView;
+
+          const rightCam =
+            cur.viewMode === 'front_right' || cur.viewMode === 'back_right'
+              ? rightView
+              : cur.viewMode === 'front_left' || cur.viewMode === 'back_left'
+                ? leftView
+                : topView;
+
+          renderPane(leftCam.cam, leftCam.orb, 0, 0, 0.5, 1);
+          renderPane(rightCam.cam, rightCam.orb, 0.5, 0, 0.5, 1);
+        }
+      }
+
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
+    }
+
+    tick();
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      resizeObserver.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
+      allControls.forEach((c) => c.dispose());
+      transformControls.dispose();
+      for (const layer of textureLayers.values()) {
+        disposeLayer(layer);
+      }
+      textureLayers.clear();
+      floorGeo.dispose();
+      floorMat.dispose();
+      coreGeo.dispose();
+      coreMat.dispose();
+      locatorRingGeo.dispose();
+      locatorRingMat.dispose();
+      blockMat.dispose();
+      edgeMat.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, []);
+
+  const handleReplayOnce = () => {
+    engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
+    onChangeState((p) => ({ ...p, playbackMode: 'once', isPlaying: true }));
+  };
+
+  const handleSetLoop = () => {
+    onChangeState((p) => ({ ...p, playbackMode: 'loop', isPlaying: true }));
+  };
+
+  const handleRestart = () => {
+    engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
+    onChangeState((p) => ({ ...p, isPlaying: true }));
+  };
+
+  const cycleBlockEnvironment = () => {
+    const order: BlockEnvironment[] = ['obstacles', 'hollow_4x4', 'hollow_8x8', 'ground'];
+    const idx = order.indexOf(state.blockEnvironment);
+    const next = order[(idx + 1) % order.length];
+    onChangeState((p) => ({
+      ...p,
+      blockEnvironment: next,
+      showBlockColliders: true,
+    }));
+  };
+
+  const cycleMobEntity = () => {
+    const order: MobEntity[] = ['steve', 'warden', 'enderman', 'none'];
+    const idx = order.indexOf(state.mobEntity);
+    const next = order[(idx + 1) % order.length];
+    onChangeState((p) => ({
+      ...p,
+      mobEntity: next,
+      showEntityCollider: next !== 'none',
+    }));
+  };
+
+  return (
+    <main
+      aria-label="3D Particle Simulation Viewport"
+      className="flex-1 min-w-0 relative bg-[#111318] flex flex-col overflow-hidden"
+      data-testid="viewport-canvas-wrap"
+      data-particle-count={activeCount}
+    >
+      {/* Top Center View Mode Selector Bar */}
+      <div
+        role="navigation"
+        aria-label="Viewport View Mode"
+        className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 p-1 bg-[#171a20]/95 border border-white/15 rounded-lg shadow-xl max-w-[96%] overflow-x-auto scrollbar-none"
+      >
+        <span className="text-[10px] font-semibold text-slate-400 px-1.5 uppercase tracking-wider shrink-0">
+          View
+        </span>
+        {VIEW_MODES.map((vm) => {
+          const active = state.viewMode === vm.id;
+          return (
+            <button
+              key={vm.id}
+              type="button"
+              onClick={() => onChangeState((p) => ({ ...p, viewMode: vm.id }))}
+              className={`px-2 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                active
+                  ? 'bg-sky-500 text-slate-950 font-semibold shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+              }`}
+              title={vm.title || vm.label}
+            >
+              {vm.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Top-Left Status Readout (positioned below View Mode bar so they never collide) */}
+      <div className="pointer-events-none absolute top-14 left-3 z-10 hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#171a20]/85 border border-white/10 text-[11px] text-slate-300">
+        <span className="font-semibold text-slate-100">{state.flowPreset}</span>
+        <span aria-hidden="true">·</span>
+        <span className="font-mono tabular-nums">
+          Particles: {activeCount}/{state.emission.particleAmount}
+        </span>
+        <span aria-hidden="true">·</span>
+        <span className="font-mono tabular-nums">
+          Loc: ({state.location.x.toFixed(1)}, {state.location.y.toFixed(1)}, {state.location.z.toFixed(1)})
+        </span>
+      </div>
+
+      {/* Dedicated WebGL Mount Container */}
+      <div ref={mountRef} className="w-full h-full flex-1" />
+
+      {/* Split-Screen Pane Corner Badges */}
+      {state.viewMode !== 'default' && (
+        <div className="pointer-events-none absolute inset-0 z-10">
+          {activePaneOverlays.map((pane) => (
+            <div
+              key={pane.id}
+              className="absolute p-3"
+              style={{
+                top: pane.screenRect.top,
+                left: pane.screenRect.left,
+                width: pane.screenRect.width,
+                height: pane.screenRect.height,
+              }}
+            >
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#171a20]/85 border border-white/15 text-[11px] font-mono font-semibold text-sky-300 shadow-md">
+                <span>{pane.name}</span>
+                <span className="text-[9px] text-slate-400 font-normal">(Orbit drag enabled)</span>
+              </div>
+            </div>
+          ))}
+          {/* Subtle grid separator lines for split screen */}
+          {state.viewMode === 'quad' ? (
+            <>
+              <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/15" />
+              <div className="absolute left-0 right-0 top-1/2 h-px bg-white/15" />
+            </>
+          ) : (
+            <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/15" />
+          )}
+        </div>
+      )}
+
+      {webglError && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#111318] text-slate-300 text-sm p-6">
+          {webglError}
+        </div>
+      )}
+
+      {/* Bottom Screen Options Dock */}
+      <div
+        role="toolbar"
+        aria-label="Viewport Playback and Gizmo Controls"
+        className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-nowrap items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#171a20]/95 border border-white/15 shadow-2xl max-w-[97%] overflow-x-auto"
+      >
+        {/* Loop Mode & Play Once */}
+        <button
+          type="button"
+          onClick={handleSetLoop}
+          aria-pressed={state.playbackMode === 'loop'}
+          title="Plays the particle simulation in a continuous loop"
+          className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            state.playbackMode === 'loop'
+              ? 'bg-sky-500 text-slate-950 font-semibold'
+              : 'bg-[#121418] text-slate-300 hover:text-white border border-white/10'
+          }`}
+        >
+          <Repeat className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Loop Mode</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleReplayOnce}
+          aria-pressed={state.playbackMode === 'once'}
+          title="Plays a single particle emission cycle"
+          className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            state.playbackMode === 'once'
+              ? 'bg-sky-500 text-slate-950 font-semibold'
+              : 'bg-[#121418] text-slate-300 hover:text-white border border-white/10'
+          }`}
+        >
+          <PlayCircle className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Play Once</span>
+        </button>
+
+        <div className="w-px h-4 bg-white/10 mx-0.5 shrink-0" aria-hidden="true" />
+
+        {/* Play / Pause & Restart */}
+        <button
+          type="button"
+          onClick={() => onChangeState((p) => ({ ...p, isPlaying: !p.isPlaying }))}
+          aria-label={state.isPlaying ? 'Pause simulation' : 'Play simulation'}
+          className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#121418] hover:bg-white/10 border border-white/10 rounded text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
+        >
+          {state.isPlaying ? (
+            <>
+              <Pause className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+              <span>Pause</span>
+            </>
+          ) : (
+            <>
+              <Play className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+              <span>Play</span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleRestart}
+          aria-label="Restart particles"
+          title="Clear and restart particle simulation"
+          className="p-1 bg-[#121418] hover:bg-white/10 border border-white/10 rounded text-slate-300 hover:text-white cursor-pointer shrink-0"
+        >
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+
+        <div className="w-px h-4 bg-white/10 mx-0.5 shrink-0" aria-hidden="true" />
+
+        {/* XYZ Axis Gizmo */}
+        <button
+          type="button"
+          onClick={() => onChangeState((p) => ({ ...p, gizmoEnabled: !p.gizmoEnabled }))}
+          aria-pressed={state.gizmoEnabled}
+          title="Rotates XYZ-axis directions on the Locator Spawner"
+          className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            state.gizmoEnabled
+              ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-semibold'
+              : 'bg-[#121418] border-white/10 text-slate-300 hover:text-white'
+          }`}
+        >
+          <Axis3d className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Gizmo</span>
+        </button>
+
+        {/* Block Environment Selector */}
+        <button
+          type="button"
+          onClick={cycleBlockEnvironment}
+          title="Cycle block environments (Obstacles, Hollow 4x4x4, Hollow 8x8x8, Ground Only)"
+          className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            state.showBlockColliders
+              ? 'bg-sky-500/15 border-sky-400 text-sky-200'
+              : 'bg-[#121418] border-white/10 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Box className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Blocks: {BLOCK_ENVIRONMENTS.find((b) => b.id === state.blockEnvironment)?.label}</span>
+          <ChevronDown className="w-3 h-3 opacity-60" />
+        </button>
+
+        {/* Mob Entity Selector */}
+        <button
+          type="button"
+          onClick={cycleMobEntity}
+          title="Cycle mob entity targets (Steve, Warden, Enderman, None)"
+          className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            state.showEntityCollider && state.mobEntity !== 'none'
+              ? 'bg-purple-500/15 border-purple-400 text-purple-200'
+              : 'bg-[#121418] border-white/10 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <User className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Mob: {MOB_ENTITIES.find((m) => m.id === state.mobEntity)?.label}</span>
+          <ChevronDown className="w-3 h-3 opacity-60" />
+        </button>
+
+        {/* Reset Camera */}
+        <button
+          type="button"
+          onClick={() => cameraControlsRef.current?.resetCamera()}
+          aria-label="Reset camera view"
+          title="Reset camera orbit"
+          className="p-1 bg-[#121418] hover:bg-white/10 border border-white/10 rounded text-slate-300 hover:text-white cursor-pointer shrink-0"
+        >
+          <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </main>
+  );
+};
