@@ -9,6 +9,7 @@ function createMainWindow() {
     minHeight: 680,
     backgroundColor: '#111318',
     title: 'Blockstorm Studio',
+    icon: path.join(__dirname, '../src/assets/icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,

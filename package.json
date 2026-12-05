@@ -49,9 +49,11 @@
     "directories": {
       "output": "release"
     },
+    "icon": "src/assets/icon.png",
     "files": [
       "dist/**/*",
-      "electron/main.cjs"
+      "electron/main.cjs",
+      "src/assets/icon.png"
     ],
     "win": {
       "target": [

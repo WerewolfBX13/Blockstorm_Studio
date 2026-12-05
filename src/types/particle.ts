@@ -27,7 +27,6 @@ export const FLOW_PRESETS = [
   'Trail',
   'Railgun',
   'Kamehameha Charge',
-  'Kamehameha Charge And Burst',
   'Explosion',
   'Directional Burst',
   'Gas',
@@ -220,6 +219,8 @@ export interface ParticleEventsConfig {
   };
 }
 
+import type { OrbitDirectionStyle } from '../engine/orbitMath';
+
 export interface LocationSettings {
   x: number;
   y: number;
@@ -229,6 +230,11 @@ export interface LocationSettings {
   rotX: number; // degrees
   rotY: number; // degrees
   rotZ: number; // degrees
+  orbitAroundOrigin: boolean;
+  orbitRadius: number;
+  orbitSpeed: number;
+  orbitStyle: OrbitDirectionStyle;
+  orbitWave: boolean;
 }
 
 export type TextureMode = 'single' | 'flipbook' | 'spritesheet';

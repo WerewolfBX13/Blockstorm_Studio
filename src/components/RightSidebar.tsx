@@ -281,7 +281,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                     ? state.texture.spritesheet.name
                     : state.texture.textureName}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2" data-guide="Tint & Blend Mode | Tints your particle texture or toggles No Tint for raw pixel colors, plus selects Additive vs Alpha blending.">
                 <label htmlFor="tint-color" className="text-[11px] text-slate-400">
                   Tint
                 </label>
@@ -340,6 +340,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           <div className="space-y-1.5">
             <button
               type="button"
+              data-guide="No Tint (Natural Colors) | Preserves original custom/built-in PNG colors without multiplying by a tint color."
               onClick={() =>
                 onChangeState((p) => ({
                   ...p,
@@ -366,6 +367,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             </button>
             <button
               type="button"
+              data-guide="Import Texture | Upload a static 16x16 or custom PNG/WEBP particle image."
               onClick={() => textureInputRef.current?.click()}
               className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium bg-[#121418] hover:bg-sky-500/15 hover:border-sky-400 border border-white/10 rounded-md text-slate-100 transition-colors cursor-pointer"
             >
@@ -378,6 +380,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
             <button
               type="button"
+              data-guide="Import Flipbook Animation | Upload a vertical/grid animated PNG strip and set columns, rows, and FPS."
               onClick={() => flipbookInputRef.current?.click()}
               className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium bg-[#121418] hover:bg-sky-500/15 hover:border-sky-400 border border-white/10 rounded-md text-slate-100 transition-colors cursor-pointer"
             >
@@ -390,6 +393,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
             <button
               type="button"
+              data-guide="Import Sprite Sheet | Upload an atlas sheet to pick a fixed cell frame or cycle frames over particle age."
               onClick={() => spritesheetInputRef.current?.click()}
               className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium bg-[#121418] hover:bg-sky-500/15 hover:border-sky-400 border border-white/10 rounded-md text-slate-100 transition-colors cursor-pointer"
             >
@@ -402,6 +406,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
             <button
               type="button"
+              data-guide="Save Particle JSON | Saves your .particle.json file with isolated textures, sounds, and chained events."
               onClick={onSaveJson}
               className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-md transition-colors cursor-pointer"
             >
@@ -411,6 +416,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
             <button
               type="button"
+              data-guide="Import Particle | Load a saved .particle.json file to edit its exact parameters, custom texture, or register it for event chaining."
               onClick={() => {
                 if (particleJsonInputRef.current) {
                   particleJsonInputRef.current.value = '';

@@ -14,6 +14,7 @@ import {
 } from '../types/particle';
 import { findBuiltinFlipbookMeta, findBuiltinStaticMeta } from '../types/builtinTextures';
 import { createInitialProjectState, PRESET_DEFINITIONS } from './presets';
+import { ORBIT_DIRECTION_STYLES, OrbitDirectionStyle } from './orbitMath';
 import { clamp } from './stateRules';
 
 function parseNumericExpr(val: unknown, fallback: number): number {
@@ -145,7 +146,15 @@ export function normalizeProjectState(raw: Partial<ParticleProjectState>): Parti
     emission: { ...base.emission, ...(raw.emission ?? {}) },
     speed: { ...base.speed, ...(raw.speed ?? {}) },
     physics: { ...base.physics, ...(raw.physics ?? {}) },
-    location: { ...base.location, ...(raw.location ?? {}) },
+    location: {
+      ...base.location,
+      ...(raw.location ?? {}),
+      orbitStyle:
+        raw.location?.orbitStyle && (ORBIT_DIRECTION_STYLES as readonly string[]).includes(raw.location.orbitStyle)
+          ? raw.location.orbitStyle
+          : base.location.orbitStyle,
+      orbitWave: Boolean(raw.location?.orbitWave),
+    },
     texture: {
       ...base.texture,
       ...(raw.texture ?? {}),
@@ -589,6 +598,15 @@ export function parseSnowstormJson(
       rotX: parseNumericExpr(rotArr[0], 0),
       rotY: parseNumericExpr(rotArr[1], 0),
       rotZ: parseNumericExpr(rotArr[2], 0),
+      orbitAroundOrigin: Boolean(meta.orbit_around_origin),
+      orbitRadius: clamp(parseNumericExpr(meta.orbit_radius, base.location.orbitRadius), 0.2, 12),
+      orbitSpeed: clamp(parseNumericExpr(meta.orbit_speed, base.location.orbitSpeed), -15, 15),
+      orbitStyle:
+        typeof meta.orbit_style === 'string' &&
+        (ORBIT_DIRECTION_STYLES as readonly string[]).includes(meta.orbit_style)
+          ? (meta.orbit_style as OrbitDirectionStyle)
+          : base.location.orbitStyle,
+      orbitWave: Boolean(meta.orbit_wave),
     },
     playbackMode,
     viewMode: (meta.view_mode as ViewMode) || base.viewMode,

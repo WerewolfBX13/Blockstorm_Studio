@@ -3,6 +3,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   Play,
   Pause,
@@ -35,13 +39,19 @@ import {
   renderBuiltinSpriteSheetCanvas,
   renderBuiltinTextureCanvas,
 } from '../utils/proceduralTextures';
+import { EditorMode, VfxProjectState } from '../types/vfx';
+import { VfxViewportController } from './VfxViewportController';
 import { soundSynth } from '../utils/soundSynth';
 
 interface Viewport3DProps {
+  editorMode: EditorMode;
   state: ParticleProjectState;
+  vfxState: VfxProjectState;
   particleLibrary: Record<string, ParticleProjectState>;
   onChangeState: (updater: (prev: ParticleProjectState) => ParticleProjectState) => void;
+  onChangeVfxState: (updater: (prev: VfxProjectState) => VfxProjectState) => void;
   onEventTriggered: (msg: string) => void;
+  onVfxEventTriggered: (msg: string) => void;
 }
 
 const MAX_PARTICLES = 1000;
@@ -314,23 +324,36 @@ function buildHollowCubeGroup(size: 4 | 8): THREE.Group {
 }
 
 export const Viewport3D: React.FC<Viewport3DProps> = ({
+  editorMode,
   state,
+  vfxState,
   particleLibrary,
   onChangeState,
+  onChangeVfxState,
   onEventTriggered,
+  onVfxEventTriggered,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const editorModeRef = useRef(editorMode);
   const stateRef = useRef(state);
+  const vfxStateRef = useRef(vfxState);
   const libraryRef = useRef(particleLibrary);
   const onChangeRef = useRef(onChangeState);
+  const onChangeVfxRef = useRef(onChangeVfxState);
   const onEventRef = useRef(onEventTriggered);
+  const onVfxEventRef = useRef(onVfxEventTriggered);
 
+  editorModeRef.current = editorMode;
   stateRef.current = state;
+  vfxStateRef.current = vfxState;
   libraryRef.current = particleLibrary;
   onChangeRef.current = onChangeState;
+  onChangeVfxRef.current = onChangeVfxState;
   onEventRef.current = onEventTriggered;
+  onVfxEventRef.current = onVfxEventTriggered;
 
   const engineRef = useRef<ParticleSimulationEngine>(new ParticleSimulationEngine());
+  const vfxControllerRef = useRef<VfxViewportController | null>(null);
   const [activeCount, setActiveCount] = useState(0);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [activePaneOverlays, setActivePaneOverlays] = useState<
@@ -340,6 +363,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const cameraControlsRef = useRef<{
     resetCamera: () => void;
   } | null>(null);
+
+  useEffect(() => {
+    engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
+    vfxControllerRef.current?.resetCycle();
+  }, [editorMode]);
 
   // Mount Three.js once
   useEffect(() => {
@@ -366,6 +394,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       renderer = new THREE.WebGLRenderer({
         antialias: !isSoftwareGl,
         powerPreference: 'high-performance',
+        preserveDrawingBuffer: true,
       });
     } catch {
       setWebglError('WebGL context unavailable in this browser.');
@@ -873,6 +902,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     // Pre-create initial layer
     getOrCreateLayer(stateRef.current.texture);
 
+    // Blockstorm Shader VFX Viewport Controller (shared scene, toggled by editorMode)
+    const vfxController = new VfxViewportController(scene);
+    vfxController.rootGroup.visible = editorModeRef.current === 'blockstorm_vfx';
+    vfxControllerRef.current = vfxController;
+
     cameraControlsRef.current = {
       resetCamera: () => {
         defaultCamera.position.set(5.2, 4.2, 6.2);
@@ -899,7 +933,23 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       },
     };
 
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
     if (!isSoftwareGl) {
+      const initW = container.clientWidth || 800;
+      const initH = container.clientHeight || 600;
+      composer = new EffectComposer(renderer);
+      const renderPass = new RenderPass(scene, defaultCamera);
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(initW, initH),
+        0.8,
+        0.4,
+        0.78
+      );
+      const outputPass = new OutputPass();
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
       renderer.compile(scene, defaultCamera);
     }
 
@@ -914,6 +964,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         v.cam.updateProjectionMatrix();
       });
       renderer.setSize(w, h);
+      if (composer) {
+        composer.setSize(w, h);
+      }
+      if (bloomPass) {
+        bloomPass.resolution.set(w, h);
+      }
     };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
@@ -924,6 +980,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     let lastTime = performance.now();
     let lastUiSync = 0;
     let lastViewMode: ViewMode = 'default';
+    let shakeTrauma = 0;
+    const savedCamPos = new THREE.Vector3();
+    const savedCamRot = new THREE.Euler();
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -951,6 +1010,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       lastTime = now;
 
       const cur = stateRef.current;
+      const curEditorMode = editorModeRef.current;
+      const curVfx = vfxStateRef.current;
+      const isVfxMode = curEditorMode === 'blockstorm_vfx';
 
       // Sync Environment Meshes Visibility
       const showBlocks = cur.showBlockColliders;
@@ -969,7 +1031,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       gizmoHelper.visible = cur.gizmoEnabled && cur.viewMode === 'default';
 
       if (!transformControls.dragging) {
-        locatorGroup.position.set(cur.location.x, cur.location.y, cur.location.z);
+        if (isVfxMode) {
+          locatorGroup.position.set(
+            curVfx.directional.offsetX,
+            curVfx.directional.offsetY,
+            curVfx.directional.offsetZ
+          );
+        } else {
+          const effOrigin = engineRef.current.getEffectiveOrigin(cur);
+          locatorGroup.position.set(effOrigin.x, effOrigin.y, effOrigin.z);
+        }
         locatorGroup.rotation.set(
           (cur.location.rotX * Math.PI) / 180,
           (cur.location.rotY * Math.PI) / 180,
@@ -978,14 +1049,144 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
 
       // Sync Facing Direction arrow
-      const yaw = (cur.speed.facingYaw * Math.PI) / 180;
-      const pitch = (cur.speed.facingPitch * Math.PI) / 180;
-      const showFacing =
-        cur.useCustomDirections && cur.customDirections.includes('Facing Direction');
-      facingArrow.visible = showFacing;
-      if (showFacing) {
-        _pos.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).normalize();
+      if (isVfxMode) {
+        const aimYaw = ((curVfx.directional.yaw + (curVfx.directional.followGizmo ? cur.location.rotY : 0)) * Math.PI) / 180;
+        const aimPitch = ((curVfx.directional.pitch + (curVfx.directional.followGizmo ? cur.location.rotX : 0)) * Math.PI) / 180;
+        facingArrow.visible = true;
+        _pos.set(
+          Math.sin(aimYaw) * Math.cos(aimPitch),
+          Math.sin(aimPitch),
+          Math.cos(aimYaw) * Math.cos(aimPitch)
+        ).normalize();
         facingArrow.setDirection(_pos);
+      } else {
+        const yaw = (cur.speed.facingYaw * Math.PI) / 180;
+        const pitch = (cur.speed.facingPitch * Math.PI) / 180;
+        const showFacing =
+          cur.useCustomDirections && cur.customDirections.includes('Facing Direction');
+        facingArrow.visible = showFacing;
+        if (showFacing) {
+          _pos.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).normalize();
+          facingArrow.setDirection(_pos);
+        }
+      }
+
+      // Step Blockstorm Shader VFX Controller when active
+      vfxController.rootGroup.visible = isVfxMode;
+      if (isVfxMode) {
+        const playVfxSfx = (trigger: { playSfx: { enabled: boolean; presetId: string; dataUrl: string | null } }) => {
+          if (curVfx.muted || !trigger.playSfx.enabled) return;
+          if (trigger.playSfx.dataUrl) {
+            soundSynth.playDataUrl(trigger.playSfx.dataUrl);
+          } else {
+            soundSynth.playBuiltin(trigger.playSfx.presetId);
+          }
+        };
+
+        const spawnVfxParticle = (
+          bx: number,
+          by: number,
+          bz: number,
+          trigger: {
+            spawnParticle: {
+              enabled: boolean;
+              presetName: string;
+              importedConfig?: ParticleProjectState;
+            };
+          },
+          count: number
+        ) => {
+          if (!trigger.spawnParticle.enabled) return;
+          engineRef.current.spawnVfxBurstAt(
+            bx,
+            by,
+            bz,
+            cur,
+            trigger.spawnParticle.presetName,
+            trigger.spawnParticle.importedConfig,
+            count,
+            undefined,
+            libraryRef.current
+          );
+        };
+
+        vfxController.step(dt, cur.isPlaying, cur.playbackMode, curVfx, cur, {
+          onStart: (v) => {
+            if (v.events.atStart.playSfx.enabled || v.events.atStart.spawnParticle.enabled) {
+              const targetLabel = v.events.atStart.spawnParticle.enabled
+                ? v.events.atStart.spawnParticle.importedIdentifier ||
+                  v.events.atStart.spawnParticle.presetName
+                : v.events.atStart.playSfx.name;
+              onVfxEventRef.current(`At Start -> ${targetLabel}`);
+              playVfxSfx(v.events.atStart);
+              spawnVfxParticle(
+                v.directional.offsetX,
+                v.directional.offsetY,
+                v.directional.offsetZ,
+                v.events.atStart,
+                8
+              );
+            }
+          },
+          onImpact: (ix, iy, iz, kind, v) => {
+            if (v.events.atImpact.playSfx.enabled || v.events.atImpact.spawnParticle.enabled) {
+              const targetLabel = v.events.atImpact.spawnParticle.enabled
+                ? v.events.atImpact.spawnParticle.importedIdentifier ||
+                  v.events.atImpact.spawnParticle.presetName
+                : v.events.atImpact.playSfx.name;
+              onVfxEventRef.current(`At Impact (${kind}) -> ${targetLabel}`);
+              playVfxSfx(v.events.atImpact);
+              spawnVfxParticle(ix, iy, iz, v.events.atImpact, 12);
+            }
+          },
+          onPeak: (px, py, pz, v) => {
+            if (v.events.atPeak.playSfx.enabled || v.events.atPeak.spawnParticle.enabled) {
+              const targetLabel = v.events.atPeak.spawnParticle.enabled
+                ? v.events.atPeak.spawnParticle.importedIdentifier ||
+                  v.events.atPeak.spawnParticle.presetName
+                : v.events.atPeak.playSfx.name;
+              onVfxEventRef.current(`At Peak -> ${targetLabel}`);
+              playVfxSfx(v.events.atPeak);
+              spawnVfxParticle(px, py, pz, v.events.atPeak, 14);
+            }
+          },
+          onEnd: (v) => {
+            if (v.events.atEnd.playSfx.enabled || v.events.atEnd.spawnParticle.enabled) {
+              const targetLabel = v.events.atEnd.spawnParticle.enabled
+                ? v.events.atEnd.spawnParticle.importedIdentifier ||
+                  v.events.atEnd.spawnParticle.presetName
+                : v.events.atEnd.playSfx.name;
+              onVfxEventRef.current(`At End -> ${targetLabel}`);
+              playVfxSfx(v.events.atEnd);
+              spawnVfxParticle(
+                v.directional.offsetX,
+                v.directional.offsetY,
+                v.directional.offsetZ,
+                v.events.atEnd,
+                10
+              );
+            }
+          },
+          onCameraShake: (intensity) => {
+            shakeTrauma = Math.min(1.0, Math.max(shakeTrauma, intensity));
+          },
+          onSpawnVanillaAux: (ax, ay, az, presetName, count) => {
+            engineRef.current.spawnVfxBurstAt(
+              ax,
+              ay,
+              az,
+              cur,
+              presetName,
+              undefined,
+              count,
+              undefined,
+              libraryRef.current
+            );
+          },
+        });
+        if (!transformControls.dragging) {
+          locatorGroup.position.copy(vfxController.currentOrigin);
+        }
       }
 
       // Advance particle simulation with isolated per-layer SFX & Event routing
@@ -994,6 +1195,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         cur,
         {
           onSpawn: (_x, _y, _z, sourceConfig) => {
+            if (isVfxMode) return;
             const cfg = sourceConfig || cur;
             if (!cur.sound.muted && cfg.sound.spawnSound.enabled) {
               if (cfg.sound.spawnSound.dataUrl) {
@@ -1014,6 +1216,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             }
           },
           onLifetime: (_x, _y, _z, sourceConfig) => {
+            if (isVfxMode) return;
             const cfg = sourceConfig || cur;
             if (
               cfg.events.atLifetime.playSfx.enabled ||
@@ -1036,6 +1239,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             }
           },
           onCollision: (_x, _y, _z, kind, sourceConfig) => {
+            if (isVfxMode) return;
             const cfg = sourceConfig || cur;
             if (!cur.sound.muted && cfg.sound.collisionSound.enabled) {
               const allow =
@@ -1070,6 +1274,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             }
           },
           onDeath: (_x, _y, _z, sourceConfig) => {
+            if (isVfxMode) return;
             const cfg = sourceConfig || cur;
             if (
               cfg.events.atDeath.playSfx.enabled ||
@@ -1093,7 +1298,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           },
         },
         undefined,
-        libraryRef.current
+        libraryRef.current,
+        { emitRoot: !isVfxMode }
       );
 
       // Clear per-layer buckets
@@ -1223,7 +1429,34 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, w, h);
         defaultOrbit.update();
-        renderer.render(scene, defaultCamera);
+
+        let appliedShake = false;
+        if (shakeTrauma > 0.002) {
+          appliedShake = true;
+          savedCamPos.copy(defaultCamera.position);
+          savedCamRot.copy(defaultCamera.rotation);
+          const shakeAmt = shakeTrauma * shakeTrauma;
+          const t = performance.now() * 0.045;
+          defaultCamera.position.x += Math.sin(t * 1.7) * 0.18 * shakeAmt;
+          defaultCamera.position.y += Math.cos(t * 2.3) * 0.15 * shakeAmt;
+          defaultCamera.position.z += Math.sin(t * 1.3 + 1.1) * 0.14 * shakeAmt;
+          defaultCamera.rotation.z += Math.sin(t * 2.9) * 0.025 * shakeAmt;
+          shakeTrauma = Math.max(0, shakeTrauma - dt * 1.85);
+        }
+
+        if (composer && bloomPass && isVfxMode && curVfx.shader.bloomEnabled && !curVfx.shader.noGlow) {
+          bloomPass.strength = curVfx.shader.bloomStrength * Math.min(2.0, Math.max(0.2, curVfx.shader.glowRange / 2.0));
+          bloomPass.radius = Math.min(1.5, Math.max(0.1, 0.42 * (curVfx.shader.glowRange / 2.0)));
+          bloomPass.threshold = 0.78;
+          composer.render();
+        } else {
+          renderer.render(scene, defaultCamera);
+        }
+
+        if (appliedShake) {
+          defaultCamera.position.copy(savedCamPos);
+          defaultCamera.rotation.copy(savedCamRot);
+        }
       } else {
         renderer.setScissorTest(true);
 
@@ -1295,6 +1528,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       allControls.forEach((c) => c.dispose());
       transformControls.dispose();
+      vfxControllerRef.current = null;
+      vfxController.dispose();
       for (const layer of textureLayers.values()) {
         disposeLayer(layer);
       }
@@ -1307,6 +1542,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       locatorRingMat.dispose();
       blockMat.dispose();
       edgeMat.dispose();
+      composer?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -1316,6 +1552,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
   const handleReplayOnce = () => {
     engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
+    vfxControllerRef.current?.resetCycle();
     onChangeState((p) => ({ ...p, playbackMode: 'once', isPlaying: true }));
   };
 
@@ -1325,6 +1562,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
   const handleRestart = () => {
     engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
+    vfxControllerRef.current?.resetCycle();
     onChangeState((p) => ({ ...p, isPlaying: true }));
   };
 
@@ -1340,6 +1578,14 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   };
 
   const cycleMobEntity = () => {
+    if (!state.showEntityCollider || state.mobEntity === 'none') {
+      onChangeState((p) => ({
+        ...p,
+        mobEntity: 'steve',
+        showEntityCollider: true,
+      }));
+      return;
+    }
     const order: MobEntity[] = ['steve', 'warden', 'enderman', 'none'];
     const idx = order.indexOf(state.mobEntity);
     const next = order[(idx + 1) % order.length];
@@ -1355,6 +1601,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       aria-label="3D Particle Simulation Viewport"
       className="flex-1 min-w-0 relative bg-[#111318] flex flex-col overflow-hidden"
       data-testid="viewport-canvas-wrap"
+      data-editor-mode={editorMode}
       data-particle-count={activeCount}
     >
       {/* Top Center View Mode Selector Bar */}
@@ -1388,15 +1635,32 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
       {/* Top-Left Status Readout (positioned below View Mode bar so they never collide) */}
       <div className="pointer-events-none absolute top-14 left-3 z-10 hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#171a20]/85 border border-white/10 text-[11px] text-slate-300">
-        <span className="font-semibold text-slate-100">{state.flowPreset}</span>
-        <span aria-hidden="true">·</span>
-        <span className="font-mono tabular-nums">
-          Particles: {activeCount}/{state.emission.particleAmount}
-        </span>
-        <span aria-hidden="true">·</span>
-        <span className="font-mono tabular-nums">
-          Loc: ({state.location.x.toFixed(1)}, {state.location.y.toFixed(1)}, {state.location.z.toFixed(1)})
-        </span>
+        {editorMode === 'blockstorm_vfx' ? (
+          <>
+            <span className="font-semibold text-violet-300">{vfxState.preset}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
+              {vfxState.shader.pixelMode} {vfxState.shader.pixelResolution}px
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
+              Debris: {vfxState.shape.debrisCount}
+              {activeCount > 0 ? ` + ${activeCount} bursts` : ''}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="font-semibold text-slate-100">{state.flowPreset}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
+              Particles: {activeCount}/{state.emission.particleAmount}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
+              Loc: ({state.location.x.toFixed(1)}, {state.location.y.toFixed(1)}, {state.location.z.toFixed(1)})
+            </span>
+          </>
+        )}
       </div>
 
       {/* Dedicated WebGL Mount Container */}
@@ -1451,6 +1715,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           type="button"
           onClick={handleSetLoop}
           aria-pressed={state.playbackMode === 'loop'}
+          data-guide="Loop Mode | Continuously replays the active particle emitter or shader VFX animation."
           title="Plays the particle simulation in a continuous loop"
           className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             state.playbackMode === 'loop'
@@ -1466,6 +1731,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           type="button"
           onClick={handleReplayOnce}
           aria-pressed={state.playbackMode === 'once'}
+          data-guide="Play Once | Runs a single duration cycle, smoothly fades out at lifetime end, and stops cleanly."
           title="Plays a single particle emission cycle"
           className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             state.playbackMode === 'once'
@@ -1484,6 +1750,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           type="button"
           onClick={() => onChangeState((p) => ({ ...p, isPlaying: !p.isPlaying }))}
           aria-label={state.isPlaying ? 'Pause simulation' : 'Play simulation'}
+          data-guide="Play / Pause | Freezes or resumes the real-time 3D particle and shader simulation."
           className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#121418] hover:bg-white/10 border border-white/10 rounded text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
         >
           {state.isPlaying ? (
@@ -1503,6 +1770,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           type="button"
           onClick={handleRestart}
           aria-label="Restart particles"
+          data-guide="Restart Simulation | Clears active particles and restarts VFX lifecycle timers from frame 0."
           title="Clear and restart particle simulation"
           className="p-1 bg-[#121418] hover:bg-white/10 border border-white/10 rounded text-slate-300 hover:text-white cursor-pointer shrink-0"
         >
@@ -1516,6 +1784,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           type="button"
           onClick={() => onChangeState((p) => ({ ...p, gizmoEnabled: !p.gizmoEnabled }))}
           aria-pressed={state.gizmoEnabled}
+          data-guide="XYZ Rotation Gizmo | Shows an interactive 3D rotation handle on the Locator Spawner to tilt emissions or aim directional VFX."
           title="Rotates XYZ-axis directions on the Locator Spawner"
           className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             state.gizmoEnabled
@@ -1531,6 +1800,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         <button
           type="button"
           onClick={cycleBlockEnvironment}
+          data-guide="Block Colliders Environment | Cycles test blocks (Obstacles, Hollow 4x4x4, Hollow 8x8x8, Ground Only) for collision, bounce, and Hollow Behind tests."
           title="Cycle block environments (Obstacles, Hollow 4x4x4, Hollow 8x8x8, Ground Only)"
           className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             state.showBlockColliders
@@ -1547,6 +1817,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         <button
           type="button"
           onClick={cycleMobEntity}
+          data-guide="Mob Hitbox Target | Cycles Minecraft mob entity hitboxes (Steve, Warden, Enderman, None) for scale reference and entity raycast hits."
           title="Cycle mob entity targets (Steve, Warden, Enderman, None)"
           className={`flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             state.showEntityCollider && state.mobEntity !== 'none'
@@ -1555,7 +1826,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           }`}
         >
           <User className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Mob: {MOB_ENTITIES.find((m) => m.id === state.mobEntity)?.label}</span>
+          <span>
+            Mob:{' '}
+            {state.showEntityCollider && state.mobEntity !== 'none'
+              ? MOB_ENTITIES.find((m) => m.id === state.mobEntity)?.label
+              : 'None'}
+          </span>
           <ChevronDown className="w-3 h-3 opacity-60" />
         </button>
 
@@ -1564,6 +1840,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           type="button"
           onClick={() => cameraControlsRef.current?.resetCamera()}
           aria-label="Reset camera view"
+          data-guide="Reset Camera | Snaps all 3D viewport orbit cameras back to default framing."
           title="Reset camera orbit"
           className="p-1 bg-[#121418] hover:bg-white/10 border border-white/10 rounded text-slate-300 hover:text-white cursor-pointer shrink-0"
         >

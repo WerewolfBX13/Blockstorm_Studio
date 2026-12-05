@@ -5,6 +5,7 @@ import {
   ParticleProjectState,
 } from '../types/particle';
 import { createInitialProjectState, PRESET_DEFINITIONS } from './presets';
+import { computeOrbitOffset } from './orbitMath';
 
 export const MAX_CHAIN_DEPTH = 4;
 
@@ -289,6 +290,7 @@ export class ParticleSimulationEngine {
   private lastDirectionIndex = -1;
   private lastCustomDirectionIndex = -1;
   private rngState = 1337;
+  private orbitAngle = 0;
 
   reset(seed = 1337) {
     this.particles = [];
@@ -297,6 +299,24 @@ export class ParticleSimulationEngine {
     this.lastDirectionIndex = -1;
     this.lastCustomDirectionIndex = -1;
     this.rngState = seed;
+    this.orbitAngle = 0;
+  }
+
+  getEffectiveOrigin(state: ParticleProjectState): { x: number; y: number; z: number } {
+    if (!state.location.orbitAroundOrigin) {
+      return { x: state.location.x, y: state.location.y, z: state.location.z };
+    }
+    const [dx, dy, dz] = computeOrbitOffset(
+      this.orbitAngle,
+      state.location.orbitRadius,
+      state.location.orbitStyle,
+      state.location.orbitWave
+    );
+    return {
+      x: state.location.x + dx,
+      y: state.location.y + dy,
+      z: state.location.z + dz,
+    };
   }
 
   private rand(): number {
@@ -807,15 +827,16 @@ export class ParticleSimulationEngine {
     }
 
     const { lx, ly, lz, vx, vy, vz } = this.computeLocalOffsetAndVelocity(state);
+    const origin = this.getEffectiveOrigin(state);
 
     const p: SimParticle = {
       id: this.nextId++,
-      x: state.location.x + lx,
-      y: state.location.y + ly,
-      z: state.location.z + lz,
-      originX: state.location.x,
-      originY: state.location.y,
-      originZ: state.location.z,
+      x: origin.x + lx,
+      y: origin.y + ly,
+      z: origin.z + lz,
+      originX: origin.x,
+      originY: origin.y,
+      originZ: origin.z,
       vx,
       vy,
       vz,
@@ -948,23 +969,79 @@ export class ParticleSimulationEngine {
     }
   }
 
+  /**
+   * Spawns a particle burst triggered by a Blockstorm Shader VFX Event (Start/Impact/Peak/End).
+   */
+  spawnVfxBurstAt(
+    x: number,
+    y: number,
+    z: number,
+    envState: ParticleProjectState,
+    presetName: string,
+    importedConfig?: ParticleProjectState,
+    count = 10,
+    callbacks?: SimulationCallbacks,
+    library?: Record<string, ParticleProjectState>
+  ) {
+    if (importedConfig) {
+      this.spawnChildBurst(
+        x,
+        y,
+        z,
+        {
+          enabled: true,
+          name: importedConfig.identifier || presetName,
+          sourceType: 'imported',
+          importedIdentifier: importedConfig.identifier,
+          importedConfig,
+        },
+        count,
+        undefined,
+        1,
+        envState,
+        callbacks,
+        library
+      );
+      return;
+    }
+
+    this.spawnChildBurst(
+      x,
+      y,
+      z,
+      (presetName as FlowPresetName) || 'Sparkle Burst',
+      count,
+      undefined,
+      1,
+      envState,
+      callbacks,
+      library
+    );
+  }
+
   step(
     dt: number,
     state: ParticleProjectState,
     callbacks?: SimulationCallbacks,
     colliders?: { blocks: ColliderBox[]; entities: ColliderBox[] },
-    library?: Record<string, ParticleProjectState>
+    library?: Record<string, ParticleProjectState>,
+    options?: { emitRoot?: boolean }
   ) {
     if (!state.isPlaying) return;
     const clampedDt = Math.min(0.05, Math.max(0.001, dt));
     this.cycleElapsed += clampedDt;
+    if (state.location.orbitAroundOrigin) {
+      this.orbitAngle += clampedDt * state.location.orbitSpeed;
+    }
 
     const activeCollidersInfo = colliders ?? getCollidersForState(state);
+    const emitRoot = options?.emitRoot ?? true;
 
     // Emission timing for root emitter
     const canEmit =
-      state.playbackMode === 'loop' ||
-      this.cycleElapsed <= Math.max(0.3, Math.min(state.emission.particleLifetime, 2.0));
+      emitRoot &&
+      (state.playbackMode === 'loop' ||
+        this.cycleElapsed <= Math.max(0.3, Math.min(state.emission.particleLifetime, 2.0)));
 
     if (canEmit) {
       const interval =
@@ -1079,9 +1156,10 @@ export class ParticleSimulationEngine {
 
       // Pattern-specific continuous accelerations
       if (!activeCfg.useCustomDirections && activeCfg.flowPreset !== 'Custom') {
-        const originX = p.depth === 0 ? activeCfg.location.x : p.originX;
-        const originY = p.depth === 0 ? activeCfg.location.y : p.originY;
-        const originZ = p.depth === 0 ? activeCfg.location.z : p.originZ;
+        const effOrigin = this.getEffectiveOrigin(state);
+        const originX = p.depth === 0 ? effOrigin.x : p.originX;
+        const originY = p.depth === 0 ? effOrigin.y : p.originY;
+        const originZ = p.depth === 0 ? effOrigin.z : p.originZ;
 
         if (
           activeCfg.motionPattern === 'vortex' ||

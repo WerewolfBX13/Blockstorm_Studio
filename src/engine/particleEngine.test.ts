@@ -27,8 +27,8 @@ import {
 import { FLOW_PRESETS } from '../types/particle';
 import { BUILTIN_FLIPBOOK_TEXTURES, BUILTIN_STATIC_TEXTURES } from '../types/builtinTextures';
 
-test('all 42 flow presets are defined and apply cleanly', () => {
-  assert.equal(FLOW_PRESETS.length, 42);
+test('all 41 flow presets are defined and apply cleanly', () => {
+  assert.equal(FLOW_PRESETS.length, 41);
   let state = createInitialProjectState();
   for (const preset of FLOW_PRESETS) {
     assert.ok(PRESET_DEFINITIONS[preset], `Missing preset ${preset}`);
@@ -634,6 +634,121 @@ test('Built-in 16x16 static and vertical flipbook PNG assets catalog, export, an
   assert.equal(parsed.texture.flipbook.rows, 8);
   assert.equal(parsed.texture.flipbook.fps, 14);
 });
+
+test('Orbit Around Origin revolves emitter origin and preserves parameters in Snowstorm JSON round-trip', () => {
+  let state = createInitialProjectState();
+  state = {
+    ...state,
+    location: {
+      ...state.location,
+      x: 0,
+      y: 1.5,
+      z: 0,
+      orbitAroundOrigin: true,
+      orbitRadius: 3.0,
+      orbitSpeed: Math.PI, // half turn per second
+    },
+    emission: { ...state.emission, particleAmount: 200, spawnSpeed: 20 },
+  };
+
+  const engine = new ParticleSimulationEngine();
+  engine.reset(11);
+  const startOrigin = engine.getEffectiveOrigin(state);
+  assert.ok(Math.abs(startOrigin.x - 3.0) < 1e-4);
+  assert.ok(Math.abs(startOrigin.z) < 1e-4);
+
+  // Step 0.5 seconds (quarter turn -> ~90 deg -> x ~ 0, z ~ 3.0)
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.05, state);
+  }
+  const quarterOrigin = engine.getEffectiveOrigin(state);
+  assert.ok(Math.abs(quarterOrigin.x) < 0.25, `Expected x near 0, got ${quarterOrigin.x}`);
+  assert.ok(quarterOrigin.z > 2.75, `Expected z near 3.0, got ${quarterOrigin.z}`);
+  assert.equal(quarterOrigin.y, 1.5);
+
+  const spawned = engine.spawnOne(state);
+  assert.ok(spawned, 'Expected spawned particle');
+  const distFromCenter = Math.hypot(spawned.originX, spawned.originZ);
+  assert.ok(Math.abs(distFromCenter - 3.0) < 0.05);
+
+  const exported = generateSnowstormJson(state);
+  const reimported = parseSnowstormJson(exported);
+  assert.equal(reimported.location.orbitAroundOrigin, true);
+  assert.equal(reimported.location.orbitRadius, 3.0);
+  assert.ok(Math.abs(reimported.location.orbitSpeed - Math.PI) < 0.01);
+  assert.equal(reimported.location.orbitStyle, 'circular_horizontal');
+  assert.equal(reimported.location.orbitWave, false);
+});
+
+test('Orbit Directions (X Orbit, Cross, Square, Triangular Prism, Vertical, Wave Orbit) compute expected paths and persist in JSON', () => {
+  let state = createInitialProjectState();
+  state = {
+    ...state,
+    location: {
+      ...state.location,
+      x: 0,
+      y: 1.5,
+      z: 0,
+      orbitAroundOrigin: true,
+      orbitRadius: 2.0,
+      orbitSpeed: 4.0,
+      orbitStyle: 'triangular_prism',
+      orbitWave: true,
+    },
+  };
+
+  const engine = new ParticleSimulationEngine();
+  engine.reset(21);
+
+  const visitedY = new Set<number>();
+  for (const style of [
+    'circular_horizontal',
+    'circular_vertical',
+    'x_orbit',
+    'cross_orbit',
+    'square_orbit',
+    'triangular_prism',
+  ] as const) {
+    const s = { ...state, location: { ...state.location, orbitStyle: style, orbitWave: false } };
+    engine.reset(5);
+    let maxSpanY = 0;
+    let maxSpanX = 0;
+    for (let i = 0; i < 20; i++) {
+      engine.step(0.08, s);
+      const o = engine.getEffectiveOrigin(s);
+      maxSpanY = Math.max(maxSpanY, Math.abs(o.y - 1.5));
+      maxSpanX = Math.max(maxSpanX, Math.abs(o.x));
+      if (style === 'triangular_prism') visitedY.add(Math.round(o.y * 10));
+    }
+    assert.ok(maxSpanX > 0.5, `Expected horizontal span for ${style}`);
+    if (style === 'circular_vertical' || style === 'triangular_prism') {
+      assert.ok(maxSpanY > 0.5, `Expected vertical 3D span for ${style}`);
+    } else {
+      assert.ok(maxSpanY < 1e-4, `Expected flat horizontal plane for ${style}`);
+    }
+  }
+  assert.ok(visitedY.size >= 4, 'Triangular prism should traverse 3D height across base & apex');
+
+  // Wave Orbit adds subtle Y waving even to horizontal circular orbit
+  const waveState = {
+    ...state,
+    location: { ...state.location, orbitStyle: 'circular_horizontal' as const, orbitWave: true },
+  };
+  engine.reset(7);
+  let waveMaxY = 0;
+  for (let i = 0; i < 20; i++) {
+    engine.step(0.08, waveState);
+    waveMaxY = Math.max(waveMaxY, Math.abs(engine.getEffectiveOrigin(waveState).y - 1.5));
+  }
+  assert.ok(waveMaxY > 0.05, 'Wave Orbit should introduce vertical waving motion');
+
+  // Snowstorm JSON round-trip preserves orbitStyle & orbitWave
+  const exported = generateSnowstormJson(state);
+  const reimported = parseSnowstormJson(exported);
+  assert.equal(reimported.location.orbitStyle, 'triangular_prism');
+  assert.equal(reimported.location.orbitWave, true);
+});
+
 
 
 

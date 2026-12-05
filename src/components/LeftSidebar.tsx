@@ -11,6 +11,7 @@ import {
   PresetCategory,
 } from '../types/particle';
 import { PRESET_DEFINITIONS } from '../engine/presets';
+import { ORBIT_STYLE_OPTIONS } from '../engine/orbitMath';
 import { parseSnowstormJson } from '../engine/snowstormImport';
 import {
   CornerAxisDirection,
@@ -69,6 +70,7 @@ interface NumberSliderProps {
   step: number;
   unit?: string;
   hint?: string;
+  guide?: string;
   onChange: (val: number) => void;
 }
 
@@ -81,9 +83,10 @@ const NumberSlider: React.FC<NumberSliderProps> = ({
   step,
   unit = '',
   hint,
+  guide,
   onChange,
 }) => (
-  <div className="space-y-1">
+  <div className="space-y-1" data-guide={guide}>
     <div className="flex items-center justify-between gap-2">
       <label htmlFor={id} className="text-xs font-medium text-slate-200">
         {label}
@@ -122,6 +125,7 @@ interface YesNoSwitchProps {
   label: string;
   description: string;
   value: boolean;
+  guide?: string;
   onChange: (next: boolean) => void;
 }
 
@@ -130,9 +134,10 @@ const YesNoSwitch: React.FC<YesNoSwitchProps> = ({
   label,
   description,
   value,
+  guide,
   onChange,
 }) => (
-  <div className="py-2.5 border-b border-white/5 last:border-b-0">
+  <div className="py-2.5 border-b border-white/5 last:border-b-0" data-guide={guide}>
     <div className="flex items-center justify-between gap-3">
       <div>
         <label htmlFor={id} className="text-xs font-semibold text-slate-100 block">
@@ -363,6 +368,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               type="button"
               role="tab"
               aria-selected={active}
+              data-guide={`${tab.label} Tab | Switch to ${tab.label.toLowerCase()} parameters for your active particle emitter.`}
               onClick={() => onChangeState((p) => ({ ...p, activeLeftTab: tab.id }))}
               className={`py-1.5 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
                 active
@@ -417,7 +423,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </div>
 
               {/* Category Filter Chips */}
-              <div className="flex items-center gap-1 overflow-x-auto pb-1">
+              <div className="flex flex-wrap items-center gap-1 pb-1">
                 {PRESET_CATEGORIES.map((cat) => {
                   const active = selectedCategory === cat;
                   return (
@@ -425,7 +431,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       key={cat}
                       type="button"
                       onClick={() => setSelectedCategory(cat)}
-                      className={`px-2 py-0.5 text-[10px] font-medium rounded-full border transition-colors cursor-pointer shrink-0 ${
+                      className={`px-2 py-0.5 text-[10px] font-medium rounded border transition-colors cursor-pointer shrink-0 ${
                         active
                           ? 'bg-sky-500 text-slate-950 font-semibold border-sky-400'
                           : 'bg-[#121418] border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/20'
@@ -509,7 +515,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <hr className="border-white/10" />
 
             {/* Advanced Particle Flow (Overrides chosen preset -> Custom) */}
-            <section className="space-y-2.5">
+            <section
+              className="space-y-2.5"
+              data-guide="Advanced Particle Flow | Overrides your Flow Preset to Custom and chooses a deterministic multi-axis directional emission pattern."
+            >
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-semibold text-slate-100">
                   Advanced Particle Flow
@@ -560,7 +569,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <hr className="border-white/10" />
 
             {/* Custom Directions (Ignores Advanced Particle Flow) */}
-            <section className="space-y-2.5">
+            <section
+              className="space-y-2.5"
+              data-guide="Custom Directions | Pick exact individual emission axes or enable No Repeat to cycle through every checked direction before repeating."
+            >
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="text-xs font-semibold text-slate-100">Custom Directions</h2>
@@ -638,6 +650,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={60}
                 step={0.1}
                 unit="s"
+                guide="Spawn Speed | Active emission window duration per cycle before Spawn Delay pauses or restarts."
                 onChange={(v) =>
                   onChangeState((p) => updateEmissionSetting(p, 'spawnSpeed', v))
                 }
@@ -651,6 +664,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 step={0.1}
                 unit="s"
                 hint="Delay between each particle spawn"
+                guide="Spawn Delay | Pause interval in seconds between consecutive particle spawns."
                 onChange={(v) =>
                   onChangeState((p) => updateEmissionSetting(p, 'spawnDelay', v))
                 }
@@ -663,6 +677,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={1000}
                 step={0.1}
                 unit="s"
+                guide="Particle Lifetime | How long each individual particle remains visible in the world before expiring."
                 onChange={(v) =>
                   onChangeState((p) => updateEmissionSetting(p, 'particleLifetime', v))
                 }
@@ -674,6 +689,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 min={1}
                 max={1000}
                 step={1}
+                guide="Particle Amount | Maximum active simultaneous particles allowed from this emitter."
                 onChange={(v) =>
                   onChangeState((p) => updateEmissionSetting(p, 'particleAmount', v))
                 }
@@ -685,6 +701,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 min={0.1}
                 max={1}
                 step={0.05}
+                guide="Particle Size | Billboard quad scale multiplier for rendered particles."
                 onChange={(v) =>
                   onChangeState((p) => updateEmissionSetting(p, 'particleSize', v))
                 }
@@ -697,6 +714,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={5}
                 step={0.1}
                 unit="s"
+                guide="Fade In | Time in seconds for a freshly spawned particle to ramp from 0% to 100% opacity."
                 onChange={(v) =>
                   onChangeState((p) => updateEmissionSetting(p, 'fadeIn', v))
                 }
@@ -709,6 +727,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={5}
                 step={0.1}
                 unit="s"
+                guide="Fade Out | Time before death during which a particle smoothly dissolves to transparent."
                 onChange={(v) =>
                   onChangeState((p) => updateEmissionSetting(p, 'fadeOut', v))
                 }
@@ -734,6 +753,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               max={25}
               step={0.1}
               unit="b/s"
+              guide="Initial Velocity | Launch speed in blocks per second along the emitter's chosen directions."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
@@ -748,6 +768,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               min={0}
               max={10}
               step={0.05}
+              guide="Speed Variance | Random +/- spread applied to each particle's starting speed."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
@@ -763,6 +784,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               max={20}
               step={0.1}
               hint="Negative pulls down toward ground; positive rises like smoke"
+              guide="Gravity Acceleration | Vertical acceleration (blocks/s²). Negative values fall down; positive values float upward."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
@@ -777,6 +799,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               min={0}
               max={10}
               step={0.05}
+              guide="Air Drag / Friction | Exponential air resistance decelerating particles over their lifetime."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
@@ -791,6 +814,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               min={0}
               max={15}
               step={0.1}
+              guide="Spiral / Swirl Speed | Angular vortex spin pulling particles into orbital or tornado trajectories."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
@@ -813,6 +837,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={60}
                 step={0.1}
                 unit="s"
+                guide="Spawn Speed | Emission cycle burst duration in seconds."
                 onChange={(v) =>
                   onChangeState((p) => updateEmissionSetting(p, 'spawnSpeed', v))
                 }
@@ -825,6 +850,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={60}
                 step={0.1}
                 unit="s"
+                guide="Spawn Delay | Delay interval between particle spawns."
                 onChange={(v) =>
                   onChangeState((p) => updateEmissionSetting(p, 'spawnDelay', v))
                 }
@@ -845,6 +871,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={180}
                 step={1}
                 unit="°"
+                guide="Facing Yaw | Horizontal aim direction used when Custom Directions -> Facing Direction is checked."
                 onChange={(v) =>
                   onChangeState((p) => ({
                     ...p,
@@ -860,6 +887,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={90}
                 step={1}
                 unit="°"
+                guide="Facing Pitch | Vertical aim angle used when Facing Direction is active."
                 onChange={(v) =>
                   onChangeState((p) => ({
                     ...p,
@@ -886,6 +914,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 label="Particles Collide"
                 description="Particles collide with Minecraft blocks in the world."
                 value={state.physics.particlesCollide}
+                guide="Particles Collide | Enables physical hit checks against solid blocks and ground."
                 onChange={(v) =>
                   onChangeState((p) => updatePhysicsRule(p, 'particlesCollide', v))
                 }
@@ -895,6 +924,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 label="Bounding Box"
                 description="Particles bounce back from collided blocks. Auto-checks Particles Collide."
                 value={state.physics.boundingBox}
+                guide="Bounding Box | Reflects particles off collided block faces and entity cages using Bounce Restitution."
                 onChange={(v) =>
                   onChangeState((p) => updatePhysicsRule(p, 'boundingBox', v))
                 }
@@ -904,6 +934,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 label="Ghost Particles"
                 description="Passes through all blocks. Auto-disables Particles Collide & Bounding Box."
                 value={state.physics.ghostParticles}
+                guide="Ghost Particles | Disables all physical collisions so particles glide straight through walls and floors."
                 onChange={(v) =>
                   onChangeState((p) => updatePhysicsRule(p, 'ghostParticles', v))
                 }
@@ -913,6 +944,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 label="Entity Based"
                 description="Only collide with Mob Entities. Auto-enables Particles Collide & disables Ghost Particles."
                 value={state.physics.entityBased}
+                guide="Entity Based | Restricts collision detection exclusively to mob entity hitboxes (Steve, Warden, Enderman)."
                 onChange={(v) =>
                   onChangeState((p) => updatePhysicsRule(p, 'entityBased', v))
                 }
@@ -927,6 +959,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 min={0}
                 max={1}
                 step={0.05}
+                guide="Bounce Restitution | How much rebound velocity is preserved after hitting a wall or floor."
                 onChange={(v) =>
                   onChangeState((p) => ({
                     ...p,
@@ -941,6 +974,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 min={0}
                 max={1}
                 step={0.05}
+                guide="Surface Friction | Tangential velocity damping applied on contact with surfaces."
                 onChange={(v) =>
                   onChangeState((p) => ({
                     ...p,
@@ -1460,7 +1494,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
         {state.activeLeftTab === 'location' && (
           <section className="space-y-4">
-            <div>
+            <div data-guide="World Direction (XYZ) | Moves the Locator Spawner in world blocks or orbits it continuously around the origin.">
               <h2 className="text-xs font-semibold text-slate-100">
                 World Direction (XYZ)
               </h2>
@@ -1469,7 +1503,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div
+              className="grid grid-cols-3 gap-2"
+              data-guide="World Position (XYZ) | Sets exact emitter origin coordinates in Minecraft blocks."
+            >
               {(['x', 'y', 'z'] as const).map((axis) => (
                 <div key={axis} className="space-y-1">
                   <label
@@ -1496,12 +1533,122 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               ))}
             </div>
 
+            <div className="bg-[#121418] border border-white/10 rounded-md px-3 space-y-2 pb-2">
+              <YesNoSwitch
+                id="orbit-around-origin"
+                label="Orbit Around Origin"
+                description="Revolves the particle emitter circularly around world X=0, Z=0."
+                value={state.location.orbitAroundOrigin}
+                guide="Orbit Around Origin | Continuously orbits the emitter spawner around the world origin (0, Y, 0) at your chosen radius and angular speed."
+                onChange={(v) =>
+                  onChangeState((p) => ({
+                    ...p,
+                    location: { ...p.location, orbitAroundOrigin: v },
+                  }))
+                }
+              />
+              {state.location.orbitAroundOrigin && (
+                <div className="space-y-2.5 pt-1">
+                  <div
+                    className="space-y-1.5"
+                    data-guide="Orbit Directions | Choose the orbital path geometry: Circular (Horizontal), Circular (Vertical), X Orbit, Cross Orbit (+), Square Orbit, or Triangular Orbit (4-Face Prism)."
+                  >
+                    <span className="text-xs font-medium text-slate-200 block">
+                      Orbit Directions
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {ORBIT_STYLE_OPTIONS.map((opt) => {
+                        const active = state.location.orbitStyle === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-guide={opt.guide}
+                            onClick={() =>
+                              onChangeState((p) => ({
+                                ...p,
+                                location: { ...p.location, orbitStyle: opt.id },
+                              }))
+                            }
+                            className={`px-2 py-1.5 text-left rounded border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-sky-500/20 border-sky-400 text-sky-200 font-semibold'
+                                : 'bg-[#181c23] border-white/10 text-slate-300 hover:border-white/25'
+                            }`}
+                          >
+                            <div className="text-[11px] leading-tight truncate">{opt.label}</div>
+                            <div className="text-[9px] text-slate-400 truncate">{opt.sub}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <YesNoSwitch
+                    id="vanilla-orbit-wave"
+                    label="Wave Orbit"
+                    description="Adds subtle unsteady harmonic waving along the orbit path."
+                    value={state.location.orbitWave}
+                    guide="Wave Orbit | Adds subtle multi-frequency waving oscillation perpendicular and vertical to the chosen orbit direction."
+                    onChange={(v) =>
+                      onChangeState((p) => ({
+                        ...p,
+                        location: { ...p.location, orbitWave: v },
+                      }))
+                    }
+                  />
+                  <NumberSlider
+                    id="vanilla-orbit-radius"
+                    label="Orbit Radius"
+                    value={state.location.orbitRadius}
+                    min={0.2}
+                    max={8.0}
+                    step={0.1}
+                    unit="b"
+                    guide="Orbit Radius | Distance in blocks from world center (0, 0) while orbiting."
+                    onChange={(v) =>
+                      onChangeState((p) => ({
+                        ...p,
+                        location: { ...p.location, orbitRadius: clamp(v, 0.2, 8.0) },
+                      }))
+                    }
+                  />
+                  <NumberSlider
+                    id="vanilla-orbit-speed"
+                    label="Orbit Speed"
+                    value={state.location.orbitSpeed}
+                    min={-12}
+                    max={12}
+                    step={0.2}
+                    guide="Orbit Speed | Angular speed in radians/second; negative reverses clockwise/counter-clockwise orbit."
+                    onChange={(v) =>
+                      onChangeState((p) => ({
+                        ...p,
+                        location: { ...p.location, orbitSpeed: clamp(v, -12, 12) },
+                      }))
+                    }
+                  />
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
+              data-guide="Reset Locator | Returns the emitter back to (0, 1.5, 0) with zero rotation and disables orbit."
               onClick={() =>
                 onChangeState((p) => ({
                   ...p,
-                  location: { ...p.location, x: 0, y: 1.5, z: 0, rotX: 0, rotY: 0, rotZ: 0 },
+                  location: {
+                    ...p.location,
+                    x: 0,
+                    y: 1.5,
+                    z: 0,
+                    rotX: 0,
+                    rotY: 0,
+                    rotZ: 0,
+                    orbitAroundOrigin: false,
+                    orbitStyle: 'circular_horizontal',
+                    orbitWave: false,
+                  },
                 }))
               }
               className="w-full py-1.5 text-xs font-medium bg-[#121418] hover:bg-white/5 border border-white/10 rounded text-slate-300 cursor-pointer"
@@ -1550,12 +1697,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
-                    { dir: 'Left', label: 'Move Left (-X)', icon: ArrowLeft },
-                    { dir: 'Right', label: 'Move Right (+X)', icon: ArrowRight },
-                    { dir: 'Up', label: 'Move Up (+Y)', icon: ArrowUp },
-                    { dir: 'Down', label: 'Move Down (-Y)', icon: ArrowDown },
-                    { dir: 'Forward', label: 'Move Forward (+Z)', icon: ArrowUp },
-                    { dir: 'Backward', label: 'Move Backward (-Z)', icon: ArrowDown },
+                    { dir: 'Left', label: 'Left (-X)', icon: ArrowLeft },
+                    { dir: 'Right', label: 'Right (+X)', icon: ArrowRight },
+                    { dir: 'Up', label: 'Up (+Y)', icon: ArrowUp },
+                    { dir: 'Down', label: 'Down (-Y)', icon: ArrowDown },
+                    { dir: 'Forward', label: 'Forward (+Z)', icon: ArrowUp },
+                    { dir: 'Backward', label: 'Backward (-Z)', icon: ArrowDown },
                   ] as { dir: SixAxisDirection; label: string; icon: React.ComponentType<{ className?: string }> }[]
                 ).map(({ dir, label, icon: Icon }) => (
                   <button
