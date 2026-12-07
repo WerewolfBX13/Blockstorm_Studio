@@ -13,21 +13,40 @@ import { VFX_COLOR_PALETTES } from '../engine/vfxPresets';
 import { generateVfxJson } from '../engine/vfxExport';
 import { parseVfxJson } from '../engine/vfxImport';
 import { soundSynth } from '../utils/soundSynth';
+import { RenderPreviewSection } from './RenderPreviewSection';
 
 interface VfxRightSidebarProps {
   state: VfxProjectState;
+  vfxLibrary: Record<string, VfxProjectState>;
   onChangeState: (updater: (prev: VfxProjectState) => VfxProjectState) => void;
   onImportVfx: (loaded: VfxProjectState) => void;
   onSaveVfxJson: () => void;
   onOpenJsonModal: () => void;
+  isRecordingPreview: boolean;
+  recordingProgress: number;
+  recordIncludeJson: boolean;
+  recordCycleMode: 'cycle' | 'manual';
+  onToggleRecordIncludeJson: (next: boolean) => void;
+  onChangeRecordCycleMode: (next: 'cycle' | 'manual') => void;
+  onStartRenderPreview: () => void;
+  onStopRenderPreview: () => void;
 }
 
-export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = ({
+export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = React.memo(({
   state,
+  vfxLibrary,
   onChangeState,
   onImportVfx,
   onSaveVfxJson,
   onOpenJsonModal,
+  isRecordingPreview,
+  recordingProgress,
+  recordIncludeJson,
+  recordCycleMode,
+  onToggleRecordIncludeJson,
+  onChangeRecordCycleMode,
+  onStartRenderPreview,
+  onStopRenderPreview,
 }) => {
   const vfxJsonInputRef = useRef<HTMLInputElement | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
@@ -45,7 +64,10 @@ export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = ({
     reader.onload = () => {
       try {
         const text = typeof reader.result === 'string' ? reader.result : '';
-        const parsed = parseVfxJson(text);
+        const parsed = parseVfxJson(text, {
+          library: vfxLibrary,
+          fallbackFilename: file.name,
+        });
         onImportVfx(parsed);
       } catch (err) {
         setImportError(err instanceof Error ? err.message : 'Failed to parse .vfx.json file.');
@@ -258,6 +280,22 @@ export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = ({
 
         <hr className="border-white/10" />
 
+        {/* Render Preview beneath VFX Audio Preview */}
+        <RenderPreviewSection
+          accentColor="violet"
+          isRecording={isRecordingPreview}
+          progress={recordingProgress}
+          includeJson={recordIncludeJson}
+          cycleMode={recordCycleMode}
+          jsonExtLabel=".vfx.json"
+          onToggleIncludeJson={onToggleRecordIncludeJson}
+          onChangeCycleMode={onChangeRecordCycleMode}
+          onStartRecording={onStartRenderPreview}
+          onStopRecording={onStopRenderPreview}
+        />
+
+        <hr className="border-white/10" />
+
         {/* NeoForge 1.21.1 Library Mod Target */}
         <section className="bg-[#121418] border border-white/10 rounded-md p-3 space-y-1.5">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-300">
@@ -290,4 +328,4 @@ export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = ({
       </div>
     </aside>
   );
-};
+});

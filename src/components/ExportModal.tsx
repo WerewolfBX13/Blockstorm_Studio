@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { X, Copy, Check, Download } from 'lucide-react';
+import { X, Copy, Check, Download, Archive, Code } from 'lucide-react';
 import { ParticleProjectState } from '../types/particle';
 import { EditorMode, VfxProjectState } from '../types/vfx';
 import { MINECRAFT_TARGETS, generateSnowstormJson } from '../engine/snowstormExport';
 import { generateVfxJson } from '../engine/vfxExport';
+import { buildNeoForgeZipBlob, generateNeoForgeModFiles } from '../engine/neoforgeExport';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -15,7 +16,7 @@ interface ExportModalProps {
   onDownload: () => void;
 }
 
-export const ExportModal: React.FC<ExportModalProps> = ({
+export const ExportModal: React.FC<ExportModalProps> = React.memo(({
   isOpen,
   mode,
   editorMode,
@@ -25,17 +26,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onDownload,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [isZipping, setIsZipping] = useState(false);
   const isVfx = editorMode === 'blockstorm_vfx';
 
-  const formattedJson = useMemo(
-    () =>
-      JSON.stringify(
-        isVfx ? generateVfxJson(vfxState) : generateSnowstormJson(state),
-        null,
-        2
-      ),
-    [isVfx, state, vfxState]
-  );
+  const neoforgeFiles = useMemo(() => {
+    if (!isOpen || (!isVfx && state.minecraftTarget !== 'neoforge_1_21_1')) return [];
+    return generateNeoForgeModFiles(vfxState, state);
+  }, [isOpen, isVfx, vfxState, state]);
+
+  const formattedJson = useMemo(() => {
+    if (!isOpen || mode !== 'json') return '';
+    return JSON.stringify(
+      isVfx ? generateVfxJson(vfxState) : generateSnowstormJson(state),
+      null,
+      2
+    );
+  }, [isOpen, mode, isVfx, state, vfxState]);
 
   if (!isOpen) return null;
 
@@ -48,6 +54,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setTimeout(() => setCopied(false), 1800);
     } catch {
       // Clipboard fallback ignored
+    }
+  };
+
+  const handleDownloadNeoForgeZip = async () => {
+    setIsZipping(true);
+    try {
+      const blob = await buildNeoForgeZipBlob(vfxState, state);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'blockstorm-neoforge-1.21.1.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Failed to generate NeoForge mod zip', err);
+    } finally {
+      setIsZipping(false);
     }
   };
 
@@ -73,7 +98,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   ? 'Generated Blockstorm Shader VFX JSON (format_version 1.0.0)'
                   : 'Generated Snowstorm Particle JSON (format_version 1.10.0)'
                 : isVfx
-                  ? 'Blockstorm Library Mod (NeoForge 1.21.1) Guide'
+                  ? 'Blockstorm Library Mod (NeoForge 1.21.1) Project & Guide'
                   : 'Minecraft Compatibility & Library Mod Guide'}
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -107,12 +132,39 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     and linked particle bursts.
                   </p>
                   <p>
-                    Your upcoming <strong>Blockstorm Library Mod</strong> for{' '}
-                    <strong>NeoForge 1.21.1</strong> will load both standard{' '}
+                    Your <strong>Blockstorm Library Mod</strong> for{' '}
+                    <strong>NeoForge 1.21.1</strong> loads both standard{' '}
                     <code className="font-mono text-sky-300">.particle.json</code> emitters and{' '}
                     <code className="font-mono text-violet-300">.vfx.json</code> shader bundles from
                     the same resource namespace without any node-graph runtime overhead.
                   </p>
+                </div>
+
+                <div className="bg-[#121418] border border-white/10 rounded-md p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+                      <Archive className="w-3.5 h-3.5 text-violet-300" aria-hidden="true" />
+                      Generated NeoForge 1.21.1 Mod Files ({neoforgeFiles.length})
+                    </h4>
+                    <span className="text-[11px] font-mono text-violet-300">
+                      Java 21 · NeoForge 21.1.72
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                    {neoforgeFiles.map((file) => (
+                      <div
+                        key={file.path}
+                        className="p-2 rounded bg-[#171a20] border border-white/5 flex items-center justify-between text-[11px] gap-2"
+                      >
+                        <span className="font-mono text-violet-300 truncate max-w-[280px]">
+                          {file.path}
+                        </span>
+                        <span className="text-slate-400 text-[10px] truncate max-w-[260px] text-right">
+                          {file.description}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="bg-[#121418] border border-white/10 rounded-md p-4 space-y-2">
@@ -187,6 +239,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               )}
             </button>
           )}
+          {isVfx && (
+            <button
+              type="button"
+              disabled={isZipping}
+              onClick={handleDownloadNeoForgeZip}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-violet-600/30 hover:bg-violet-600/40 border border-violet-400/50 text-violet-200 cursor-pointer disabled:opacity-50"
+            >
+              <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isZipping ? 'Generating Mod ZIP...' : 'Download NeoForge 1.21.1 Mod ZIP'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onDownload}
@@ -203,4 +266,4 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       </div>
     </div>
   );
-};
+});

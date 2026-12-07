@@ -39,8 +39,9 @@ import {
   renderBuiltinSpriteSheetCanvas,
   renderBuiltinTextureCanvas,
 } from '../utils/proceduralTextures';
-import { EditorMode, VfxProjectState } from '../types/vfx';
-import { VfxViewportController } from './VfxViewportController';
+import { EditorMode, VfxProjectState, VfxSpawnTarget } from '../types/vfx';
+import { resolveChainedVfxState } from '../engine/vfxImport';
+import { VfxViewportController, VfxEventCallbacks } from './VfxViewportController';
 import { soundSynth } from '../utils/soundSynth';
 
 interface Viewport3DProps {
@@ -48,10 +49,15 @@ interface Viewport3DProps {
   state: ParticleProjectState;
   vfxState: VfxProjectState;
   particleLibrary: Record<string, ParticleProjectState>;
+  vfxLibrary: Record<string, VfxProjectState>;
   onChangeState: (updater: (prev: ParticleProjectState) => ParticleProjectState) => void;
   onChangeVfxState: (updater: (prev: VfxProjectState) => VfxProjectState) => void;
   onEventTriggered: (msg: string) => void;
   onVfxEventTriggered: (msg: string) => void;
+  onViewportReady?: (api: {
+    getCanvas: () => HTMLCanvasElement | null;
+    restartSimulation: () => void;
+  }) => void;
 }
 
 const MAX_PARTICLES = 1000;
@@ -328,32 +334,40 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   state,
   vfxState,
   particleLibrary,
+  vfxLibrary,
   onChangeState,
   onChangeVfxState,
   onEventTriggered,
   onVfxEventTriggered,
+  onViewportReady,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const canvasElRef = useRef<HTMLCanvasElement | null>(null);
   const editorModeRef = useRef(editorMode);
   const stateRef = useRef(state);
   const vfxStateRef = useRef(vfxState);
   const libraryRef = useRef(particleLibrary);
+  const vfxLibraryRef = useRef(vfxLibrary);
   const onChangeRef = useRef(onChangeState);
   const onChangeVfxRef = useRef(onChangeVfxState);
   const onEventRef = useRef(onEventTriggered);
   const onVfxEventRef = useRef(onVfxEventTriggered);
+  const onViewportReadyRef = useRef(onViewportReady);
 
   editorModeRef.current = editorMode;
   stateRef.current = state;
   vfxStateRef.current = vfxState;
   libraryRef.current = particleLibrary;
+  vfxLibraryRef.current = vfxLibrary;
   onChangeRef.current = onChangeState;
   onChangeVfxRef.current = onChangeVfxState;
   onEventRef.current = onEventTriggered;
   onVfxEventRef.current = onVfxEventTriggered;
+  onViewportReadyRef.current = onViewportReady;
 
   const engineRef = useRef<ParticleSimulationEngine>(new ParticleSimulationEngine());
   const vfxControllerRef = useRef<VfxViewportController | null>(null);
+  const clearChainedVfxRef = useRef<(() => void) | null>(null);
   const [activeCount, setActiveCount] = useState(0);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [activePaneOverlays, setActivePaneOverlays] = useState<
@@ -367,6 +381,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   useEffect(() => {
     engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
     vfxControllerRef.current?.resetCycle();
+    clearChainedVfxRef.current?.();
   }, [editorMode]);
 
   // Mount Three.js once
@@ -404,12 +419,22 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
 
+    canvasElRef.current = renderer.domElement;
     container.appendChild(renderer.domElement);
+    onViewportReadyRef.current?.({
+      getCanvas: () => canvasElRef.current,
+      restartSimulation: () => {
+        engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
+        vfxControllerRef.current?.resetCycle();
+        clearChainedVfxRef.current?.();
+        onChangeRef.current((p) => ({ ...p, isPlaying: true }));
+      },
+    });
 
     const handleContextLost = (e: Event) => {
       e.preventDefault();
@@ -907,6 +932,29 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     vfxController.rootGroup.visible = editorModeRef.current === 'blockstorm_vfx';
     vfxControllerRef.current = vfxController;
 
+    const MAX_CHAINED_VFX_SLOTS = 6;
+    const MAX_VFX_CHAIN_DEPTH = 4;
+    interface ChainedVfxSlot {
+      id: number;
+      slotKey: string;
+      active: boolean;
+      depth: number;
+      vfx: VfxProjectState;
+      ctrl: VfxViewportController;
+    }
+    const chainedSlots: ChainedVfxSlot[] = [];
+    const spawnedImpactKeys = new Set<string>();
+    let nextChainSlotId = 1;
+
+    clearChainedVfxRef.current = () => {
+      spawnedImpactKeys.clear();
+      for (const s of chainedSlots) {
+        s.active = false;
+        s.ctrl.resetCycle();
+        s.ctrl.rootGroup.visible = false;
+      }
+    };
+
     cameraControlsRef.current = {
       resetCamera: () => {
         defaultCamera.position.set(5.2, 4.2, 6.2);
@@ -935,13 +983,24 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
+    let warmupTimer = 0;
     if (!isSoftwareGl) {
       const initW = container.clientWidth || 800;
       const initH = container.clientHeight || 600;
-      composer = new EffectComposer(renderer);
+      const pr = renderer.getPixelRatio();
+      const maxSamples = renderer.capabilities.maxSamples || 0;
+      const msaaTarget = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(initW * pr)),
+        Math.max(1, Math.floor(initH * pr)),
+        {
+          type: THREE.HalfFloatType,
+          samples: Math.min(4, maxSamples),
+        }
+      );
+      composer = new EffectComposer(renderer, msaaTarget);
       const renderPass = new RenderPass(scene, defaultCamera);
       bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(initW, initH),
+        new THREE.Vector2(Math.max(128, Math.floor(initW * 0.5)), Math.max(128, Math.floor(initH * 0.5))),
         0.8,
         0.4,
         0.78
@@ -950,7 +1009,23 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       composer.addPass(renderPass);
       composer.addPass(bloomPass);
       composer.addPass(outputPass);
-      renderer.compile(scene, defaultCamera);
+
+      warmupTimer = window.setTimeout(() => {
+        if (disposed || !composer || !bloomPass || renderer.getContext().isContextLost()) return;
+        const restoreWarmup = vfxController.prepareWarmupVisible();
+        const prevVisible = vfxController.rootGroup.visible;
+        const prevBloom = bloomPass.enabled;
+        vfxController.rootGroup.visible = true;
+        bloomPass.enabled = true;
+        try {
+          renderer.compile(scene, defaultCamera);
+        } catch {
+          // Ignore transient compile failures if context was lost mid-warmup
+        }
+        bloomPass.enabled = prevBloom;
+        vfxController.rootGroup.visible = prevVisible;
+        restoreWarmup();
+      }, 120);
     }
 
     const handleResize = () => {
@@ -968,7 +1043,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         composer.setSize(w, h);
       }
       if (bloomPass) {
-        bloomPass.resolution.set(w, h);
+        bloomPass.resolution.set(Math.max(128, Math.floor(w * 0.5)), Math.max(128, Math.floor(h * 0.5)));
       }
     };
     const resizeObserver = new ResizeObserver(handleResize);
@@ -1006,7 +1081,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       frameCounter += 1;
 
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const rawDt = Math.max(0.001, (now - lastTime) / 1000);
+      const dt = Math.min(0.05, rawDt);
       lastTime = now;
 
       const cur = stateRef.current;
@@ -1073,6 +1149,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
 
       // Step Blockstorm Shader VFX Controller when active
       vfxController.rootGroup.visible = isVfxMode;
+      if (!isVfxMode) {
+        for (const slot of chainedSlots) {
+          if (slot.ctrl.rootGroup.visible) {
+            slot.ctrl.rootGroup.visible = false;
+          }
+        }
+      }
       if (isVfxMode) {
         const playVfxSfx = (trigger: { playSfx: { enabled: boolean; presetId: string; dataUrl: string | null } }) => {
           if (curVfx.muted || !trigger.playSfx.enabled) return;
@@ -1110,13 +1193,85 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           );
         };
 
-        vfxController.step(dt, cur.isPlaying, cur.playbackMode, curVfx, cur, {
+        const spawnChainedVfx = (
+          slotKey: string,
+          depth: number,
+          sx: number,
+          sy: number,
+          sz: number,
+          target: VfxSpawnTarget | undefined,
+          isImpact: boolean,
+          impactKey?: string
+        ) => {
+          if (depth >= MAX_VFX_CHAIN_DEPTH) return;
+          if (isImpact && impactKey && spawnedImpactKeys.has(impactKey)) {
+            return;
+          }
+          const resolved = resolveChainedVfxState(target, vfxLibraryRef.current);
+          if (!resolved) return;
+
+          if (isImpact && chainedSlots.some((s) => s.active && s.slotKey === slotKey)) {
+            return;
+          }
+          if (isImpact && impactKey) {
+            if (spawnedImpactKeys.size >= 64) {
+              const oldest = spawnedImpactKeys.values().next().value;
+              if (oldest !== undefined) spawnedImpactKeys.delete(oldest);
+            }
+            spawnedImpactKeys.add(impactKey);
+          }
+
+          let slot = chainedSlots.find((s) => !s.active);
+          if (!slot) {
+            if (chainedSlots.length < MAX_CHAINED_VFX_SLOTS) {
+              const ctrl = new VfxViewportController(scene);
+              slot = {
+                id: nextChainSlotId++,
+                slotKey,
+                active: false,
+                depth,
+                vfx: resolved,
+                ctrl,
+              };
+              chainedSlots.push(slot);
+            } else {
+              slot = chainedSlots[0];
+            }
+          }
+
+          slot.slotKey = slotKey;
+          slot.active = true;
+          slot.depth = depth;
+          slot.vfx = {
+            ...resolved,
+            directional: {
+              ...resolved.directional,
+              offsetX: sx,
+              offsetY: sy,
+              offsetZ: sz,
+            },
+            collision: isImpact
+              ? { ...resolved.collision, snapToGround: false }
+              : resolved.collision,
+          };
+          slot.ctrl.resetCycle();
+          slot.ctrl.rootGroup.visible = true;
+        };
+
+        const makeVfxCallbacks = (
+          ownerTag: string,
+          depth: number,
+          ctrl: VfxViewportController
+        ): VfxEventCallbacks => ({
           onStart: (v) => {
-            if (v.events.atStart.playSfx.enabled || v.events.atStart.spawnParticle.enabled) {
-              const targetLabel = v.events.atStart.spawnParticle.enabled
-                ? v.events.atStart.spawnParticle.importedIdentifier ||
-                  v.events.atStart.spawnParticle.presetName
-                : v.events.atStart.playSfx.name;
+            const hasVfx = Boolean(v.events.atStart.spawnVfx?.enabled);
+            if (v.events.atStart.playSfx.enabled || v.events.atStart.spawnParticle.enabled || hasVfx) {
+              const targetLabel = hasVfx
+                ? v.events.atStart.spawnVfx?.importedIdentifier || v.events.atStart.spawnVfx?.presetName
+                : v.events.atStart.spawnParticle.enabled
+                  ? v.events.atStart.spawnParticle.importedIdentifier ||
+                    v.events.atStart.spawnParticle.presetName
+                  : v.events.atStart.playSfx.name;
               onVfxEventRef.current(`At Start -> ${targetLabel}`);
               playVfxSfx(v.events.atStart);
               spawnVfxParticle(
@@ -1126,45 +1281,98 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 v.events.atStart,
                 8
               );
+              if (hasVfx) {
+                spawnChainedVfx(
+                  `${ownerTag}:atStart`,
+                  depth + 1,
+                  v.directional.offsetX,
+                  v.directional.offsetY,
+                  v.directional.offsetZ,
+                  v.events.atStart.spawnVfx,
+                  false
+                );
+              }
             }
           },
           onImpact: (ix, iy, iz, kind, v) => {
-            if (v.events.atImpact.playSfx.enabled || v.events.atImpact.spawnParticle.enabled) {
-              const targetLabel = v.events.atImpact.spawnParticle.enabled
-                ? v.events.atImpact.spawnParticle.importedIdentifier ||
-                  v.events.atImpact.spawnParticle.presetName
-                : v.events.atImpact.playSfx.name;
+            const hasVfx = Boolean(v.events.atImpact.spawnVfx?.enabled);
+            const impactKey = `${ownerTag}:atImpact#${ctrl.getCycleId()}`;
+            const shouldSpawnVfx = hasVfx && !spawnedImpactKeys.has(impactKey);
+            if (v.events.atImpact.playSfx.enabled || v.events.atImpact.spawnParticle.enabled || shouldSpawnVfx) {
+              const targetLabel = shouldSpawnVfx
+                ? v.events.atImpact.spawnVfx?.importedIdentifier || v.events.atImpact.spawnVfx?.presetName
+                : v.events.atImpact.spawnParticle.enabled
+                  ? v.events.atImpact.spawnParticle.importedIdentifier ||
+                    v.events.atImpact.spawnParticle.presetName
+                  : v.events.atImpact.playSfx.name;
               onVfxEventRef.current(`At Impact (${kind}) -> ${targetLabel}`);
               playVfxSfx(v.events.atImpact);
               spawnVfxParticle(ix, iy, iz, v.events.atImpact, 12);
+              if (shouldSpawnVfx) {
+                spawnChainedVfx(
+                  `${ownerTag}:atImpact`,
+                  depth + 1,
+                  ix,
+                  iy,
+                  iz,
+                  v.events.atImpact.spawnVfx,
+                  true,
+                  impactKey
+                );
+              }
             }
           },
           onPeak: (px, py, pz, v) => {
-            if (v.events.atPeak.playSfx.enabled || v.events.atPeak.spawnParticle.enabled) {
-              const targetLabel = v.events.atPeak.spawnParticle.enabled
-                ? v.events.atPeak.spawnParticle.importedIdentifier ||
-                  v.events.atPeak.spawnParticle.presetName
-                : v.events.atPeak.playSfx.name;
+            const hasVfx = Boolean(v.events.atPeak.spawnVfx?.enabled);
+            if (v.events.atPeak.playSfx.enabled || v.events.atPeak.spawnParticle.enabled || hasVfx) {
+              const targetLabel = hasVfx
+                ? v.events.atPeak.spawnVfx?.importedIdentifier || v.events.atPeak.spawnVfx?.presetName
+                : v.events.atPeak.spawnParticle.enabled
+                  ? v.events.atPeak.spawnParticle.importedIdentifier ||
+                    v.events.atPeak.spawnParticle.presetName
+                  : v.events.atPeak.playSfx.name;
               onVfxEventRef.current(`At Peak -> ${targetLabel}`);
               playVfxSfx(v.events.atPeak);
               spawnVfxParticle(px, py, pz, v.events.atPeak, 14);
+              if (hasVfx) {
+                spawnChainedVfx(
+                  `${ownerTag}:atPeak`,
+                  depth + 1,
+                  px,
+                  py,
+                  pz,
+                  v.events.atPeak.spawnVfx,
+                  false
+                );
+              }
             }
           },
           onEnd: (v) => {
-            if (v.events.atEnd.playSfx.enabled || v.events.atEnd.spawnParticle.enabled) {
-              const targetLabel = v.events.atEnd.spawnParticle.enabled
-                ? v.events.atEnd.spawnParticle.importedIdentifier ||
-                  v.events.atEnd.spawnParticle.presetName
-                : v.events.atEnd.playSfx.name;
+            const hasVfx = Boolean(v.events.atEnd.spawnVfx?.enabled);
+            if (v.events.atEnd.playSfx.enabled || v.events.atEnd.spawnParticle.enabled || hasVfx) {
+              const targetLabel = hasVfx
+                ? v.events.atEnd.spawnVfx?.importedIdentifier || v.events.atEnd.spawnVfx?.presetName
+                : v.events.atEnd.spawnParticle.enabled
+                  ? v.events.atEnd.spawnParticle.importedIdentifier ||
+                    v.events.atEnd.spawnParticle.presetName
+                  : v.events.atEnd.playSfx.name;
               onVfxEventRef.current(`At End -> ${targetLabel}`);
               playVfxSfx(v.events.atEnd);
-              spawnVfxParticle(
-                v.directional.offsetX,
-                v.directional.offsetY,
-                v.directional.offsetZ,
-                v.events.atEnd,
-                10
-              );
+              const ex = ctrl.currentOrigin.x;
+              const ey = ctrl.currentOrigin.y;
+              const ez = ctrl.currentOrigin.z;
+              spawnVfxParticle(ex, ey, ez, v.events.atEnd, 10);
+              if (hasVfx) {
+                spawnChainedVfx(
+                  `${ownerTag}:atEnd`,
+                  depth + 1,
+                  ex,
+                  ey,
+                  ez,
+                  v.events.atEnd.spawnVfx,
+                  false
+                );
+              }
             }
           },
           onCameraShake: (intensity) => {
@@ -1184,6 +1392,45 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             );
           },
         });
+
+        const totalVfxDt = isSoftwareGl ? Math.min(0.24, rawDt) : dt;
+        const subSteps = Math.max(1, Math.ceil(totalVfxDt / 0.05));
+        const subDt = totalVfxDt / subSteps;
+        const rootCallbacks = makeVfxCallbacks('root', 0, vfxController);
+
+        for (let si = 0; si < subSteps; si++) {
+          vfxController.step(
+            subDt,
+            cur.isPlaying,
+            cur.playbackMode,
+            curVfx,
+            cur,
+            rootCallbacks
+          );
+        }
+
+        for (const slot of chainedSlots) {
+          if (!slot.active) continue;
+          slot.ctrl.rootGroup.visible = true;
+          const slotCallbacks = makeVfxCallbacks(`child-${slot.id}`, slot.depth, slot.ctrl);
+          let done = false;
+          for (let si = 0; si < subSteps; si++) {
+            done = slot.ctrl.step(
+              subDt,
+              cur.isPlaying,
+              'once',
+              slot.vfx,
+              cur,
+              slotCallbacks
+            );
+            if (done) break;
+          }
+          if (done) {
+            slot.active = false;
+            slot.ctrl.rootGroup.visible = false;
+          }
+        }
+
         if (!transformControls.dragging) {
           locatorGroup.position.copy(vfxController.currentOrigin);
         }
@@ -1444,10 +1691,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           shakeTrauma = Math.max(0, shakeTrauma - dt * 1.85);
         }
 
-        if (composer && bloomPass && isVfxMode && curVfx.shader.bloomEnabled && !curVfx.shader.noGlow) {
-          bloomPass.strength = curVfx.shader.bloomStrength * Math.min(2.0, Math.max(0.2, curVfx.shader.glowRange / 2.0));
-          bloomPass.radius = Math.min(1.5, Math.max(0.1, 0.42 * (curVfx.shader.glowRange / 2.0)));
-          bloomPass.threshold = 0.78;
+        if (renderer.getContext().isContextLost()) {
+          return;
+        }
+        if (composer && bloomPass && isVfxMode) {
+          const wantBloom = Boolean(curVfx.shader.bloomEnabled && !curVfx.shader.noGlow);
+          bloomPass.enabled = wantBloom;
+          if (wantBloom) {
+            bloomPass.strength = curVfx.shader.bloomStrength * Math.min(2.0, Math.max(0.2, curVfx.shader.glowRange / 2.0));
+            bloomPass.radius = Math.min(1.5, Math.max(0.1, 0.42 * (curVfx.shader.glowRange / 2.0)));
+            bloomPass.threshold = 0.78;
+          }
           composer.render();
         } else {
           renderer.render(scene, defaultCamera);
@@ -1458,6 +1712,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           defaultCamera.rotation.copy(savedCamRot);
         }
       } else {
+        if (renderer.getContext().isContextLost()) {
+          return;
+        }
         renderer.setScissorTest(true);
 
         const renderPane = (
@@ -1522,6 +1779,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      clearTimeout(warmupTimer);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
@@ -1530,6 +1788,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       transformControls.dispose();
       vfxControllerRef.current = null;
       vfxController.dispose();
+      clearChainedVfxRef.current = null;
+      for (const slot of chainedSlots) {
+        slot.ctrl.dispose();
+      }
+      chainedSlots.length = 0;
       for (const layer of textureLayers.values()) {
         disposeLayer(layer);
       }
@@ -1544,6 +1807,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       edgeMat.dispose();
       composer?.dispose();
       renderer.dispose();
+      canvasElRef.current = null;
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
@@ -1553,6 +1817,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const handleReplayOnce = () => {
     engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
     vfxControllerRef.current?.resetCycle();
+    clearChainedVfxRef.current?.();
     onChangeState((p) => ({ ...p, playbackMode: 'once', isPlaying: true }));
   };
 
@@ -1563,6 +1828,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const handleRestart = () => {
     engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
     vfxControllerRef.current?.resetCycle();
+    clearChainedVfxRef.current?.();
     onChangeState((p) => ({ ...p, isPlaying: true }));
   };
 

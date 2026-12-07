@@ -1,12 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { VFX_PRESETS } from '../types/vfx';
 import {
+  DEFAULT_GLOBAL_SETTINGS,
+  VFX_COLOR_PALETTES,
   VFX_PRESET_DEFINITIONS,
   applyVfxPreset,
   clampVfxShape,
+  computeAutoPuffLifetime,
+  computeEffectiveShaderSettings,
+  computeMaxPuffPlayCount,
   createInitialVfxState,
   renameVfxIdentifier,
+  resetPuffLifetimeAuto,
 } from './vfxPresets';
 import {
   computeAimDirection,
@@ -16,48 +24,132 @@ import {
   raycastVfxSegments,
 } from './vfxRaycaster';
 import { generateVfxJson } from './vfxExport';
-import { parseVfxJson } from './vfxImport';
+import { parseVfxJson, resolveChainedVfxState } from './vfxImport';
 import { createInitialProjectState } from './presets';
 import { ParticleSimulationEngine } from './particleKinematics';
+import { computeVfxFadeParams } from './vfxFade';
+import {
+  buildAuraMantleGeometry,
+  buildMegaDashShellGeometry,
+  buildSpikyImpactRingGeometry,
+  buildArchedCircuitGeometry,
+  buildPunchShockShellGeometry,
+  buildTeardropDropletGeometry,
+  buildDiamondShardGeometry,
+  buildBulletCrackBaseGeometry,
+  buildNeedlePlumeGeometry,
+  buildSparkleFanGeometry,
+  buildSixAxisGlowGeometry,
+  buildCylinderFlameColumnGeometry,
+  buildOrganicAcidRingGeometry,
+  buildAcidSplatDiscGeometry,
+  buildTwistedTornadoGeometry,
+  buildParabolicArcTubeGeometry,
+  buildConductiveCircuitGeometry,
+  buildSmoothAcidPuddleGeometry,
+  buildWavyAcidPoolGeometry,
+  buildFluidAcidTornadoRibbonGeometry,
+  buildWindFlameRibbonGeometry,
+  buildMoltenSplashArcGeometry,
+  buildSlashRiftBladeGeometry,
+  buildEldritchTentacleGeometry,
+  buildChakraAuraMantleGeometry,
+  buildGeyserFlameCurtainGeometry,
+  buildCurvedWindPanelGeometry,
+  buildGroundRiftFissureGeometry,
+  buildWhirlwindTorusBandGeometry,
+} from './vfxGeometry';
+import {
+  computeDirectionalRowPoint,
+  computeCirclePerimeterPoint,
+  computeDelayedProjectileState,
+} from './vfxEmitters';
 
-test('all 50 Blockstorm VFX presets exist in A-Z order and apply cleanly with default disabled events', () => {
-  assert.equal(VFX_PRESETS.length, 50);
+test('all 133 Blockstorm VFX presets exist in A-Z order and apply cleanly with default disabled events', () => {
+  assert.equal(VFX_PRESETS.length, 133);
   const sorted = [...VFX_PRESETS].sort((a, b) => a.localeCompare(b));
   assert.deepEqual([...VFX_PRESETS], sorted, 'VFX_PRESETS must be strictly A-Z sorted');
+  assert.equal(
+    (VFX_PRESETS as readonly string[]).includes('Kamehameha Charge And Blast'),
+    false,
+    'Kamehameha Charge And Blast should be removed from VFX_PRESETS'
+  );
+  assert.equal(
+    (VFX_PRESETS as readonly string[]).includes('Fireplace Smoke (Upwards)'),
+    false,
+    'Fireplace Smoke (Upwards) should be removed from VFX_PRESETS'
+  );
+  assert.equal(
+    (VFX_PRESETS as readonly string[]).includes('Water Bending'),
+    false,
+    'Water Bending should be removed from VFX_PRESETS'
+  );
 
   for (const name of [
+    'Aura (Eldritch)',
+    'Aura Blast',
+    'Aura Charge',
+    'Aura Charge (Chakra)',
+    'Aura Debris',
     'Black Hole (Cosmic)',
     'Black Hole (Sphere)',
+    'Burrow Dust',
+    'Claw Slash',
     'Cloud',
     'Cloud Blast',
+    'Disc Vortex',
+    'Disc Vortex (Directional)',
+    'Earth Columns',
+    'Earth Mine',
+    'Earth Mine (Cluster)',
+    'Earthquake',
     'Electric Circuit',
     'Electricity (Isolated)',
+    'Energy Disc',
+    'Explosion (Dome)',
     'Firebreath',
     'Flames (Geyser)',
     'Flames (Ground)',
+    'Flames Spiral',
     'Fleen',
     'Gas',
     'Gatling Gun (Laser)',
     'Gatling Gun (Projectile)',
+    'Geyser',
+    'Geyser (Multi)',
+    'Geyser Flames',
     'Ground Smash',
     'Hexagon Shield',
-    'Kamehameha Charge And Blast',
+    'Laser Sweep',
+    'Lava Bubbles',
     'Lighting Strike',
     'Lighting Strike (Multi)',
+    'Lighting Sword',
+    'Liquid Aura',
     'Magic Circle',
     'Meteor',
     'Meteorites',
-    'Multi Geyse',
     'Nuke',
     'Panel Shield',
+    'Pulsar Wave',
     'Radiation',
+    'Saber Slash',
+    'Signal Flare',
     'Signal Wave',
+    'Slash Blow',
+    'Slash Rift',
+    'Spatial Shift',
     'Spiral Tornado',
     'Static Magic Circle',
+    'Thunder Blast',
+    'Thunder Dome',
     'Toxic Area',
     'Vulcan Eruption',
     'Water Ripple',
     'Water Splash',
+    'Whirlwind',
+    'Whoosh',
+    'Wind Blow',
     'Zig-Zag Wave',
   ] as const) {
     assert.ok(VFX_PRESETS.includes(name), `Missing VFX preset: ${name}`);
@@ -70,12 +162,16 @@ test('all 50 Blockstorm VFX presets exist in A-Z order and apply cleanly with de
   assert.equal(state.collision.spawnImpactFlare, false);
   assert.equal(state.events.atStart.playSfx.enabled, false);
   assert.equal(state.events.atStart.spawnParticle.enabled, false);
+  assert.equal(state.events.atStart.spawnVfx?.enabled, false);
   assert.equal(state.events.atImpact.playSfx.enabled, false);
   assert.equal(state.events.atImpact.spawnParticle.enabled, false);
+  assert.equal(state.events.atImpact.spawnVfx?.enabled, false);
   assert.equal(state.events.atPeak.playSfx.enabled, false);
   assert.equal(state.events.atPeak.spawnParticle.enabled, false);
+  assert.equal(state.events.atPeak.spawnVfx?.enabled, false);
   assert.equal(state.events.atEnd.playSfx.enabled, false);
   assert.equal(state.events.atEnd.spawnParticle.enabled, false);
+  assert.equal(state.events.atEnd.spawnVfx?.enabled, false);
 
   for (const preset of VFX_PRESETS) {
     const def = VFX_PRESET_DEFINITIONS[preset];
@@ -340,6 +436,8 @@ test('Stylized explosion layers, cel dissolve, HDR bloom, and Orbit Directions c
   state.shader.dissolveEdge = 0.62;
   state.shader.bloomEnabled = false;
   state.shader.bloomStrength = 1.85;
+  state.shader.noGlow = true;
+  state.shader.glowRange = 14.5;
   state.directional.aimMode = 'orbit';
   state.directional.orbitStyle = 'x_orbit';
   state.directional.orbitWave = true;
@@ -354,8 +452,531 @@ test('Stylized explosion layers, cel dissolve, HDR bloom, and Orbit Directions c
   assert.equal(parsedRaw.shader.dissolveEdge, 0.62);
   assert.equal(parsedRaw.shader.bloomEnabled, false);
   assert.equal(parsedRaw.shader.bloomStrength, 1.85);
+  assert.equal(parsedRaw.shader.noGlow, true);
+  assert.equal(parsedRaw.shader.glowRange, 14.5);
   assert.equal(parsedRaw.directional.orbitStyle, 'x_orbit');
   assert.equal(parsedRaw.directional.orbitWave, true);
 });
 
+test('Adjusted VFX presets apply requested zero-debris/puff and orbit/snap defaults', () => {
+  const base = createInitialVfxState();
 
+  const bhSphere = applyVfxPreset(base, 'Black Hole (Sphere)');
+  assert.equal(bhSphere.shape.debrisCount, 0);
+
+  const cloud = applyVfxPreset(base, 'Cloud');
+  assert.equal(cloud.shape.debrisCount, 0);
+  assert.equal(cloud.shape.puffDensity, 0);
+  assert.equal(cloud.shape.billowAmount, 0);
+
+  const gas = applyVfxPreset(base, 'Gas');
+  assert.equal(gas.shape.debrisCount, 0);
+  assert.ok(gas.shape.puffDensity >= 30);
+
+  const gatling = applyVfxPreset(base, 'Gatling Gun (Laser)');
+  assert.equal(gatling.shape.debrisCount, 0);
+  assert.equal(gatling.shape.puffDensity, 0);
+  assert.equal(gatling.directional.orbitStyle, 'circular_vertical');
+  assert.equal(gatling.directional.orbitRadius, 0.3);
+
+  const rad = applyVfxPreset(base, 'Radiation');
+  assert.equal(rad.shape.puffDensity, 0);
+  assert.equal(rad.collision.snapToGround, false);
+
+  const zz = applyVfxPreset(base, 'Zig-Zag Wave');
+  assert.equal(zz.shape.debrisCount, 0);
+  assert.equal(zz.shape.puffDensity, 0);
+  assert.equal(zz.shape.billowAmount, 0);
+});
+
+test('puffStyle and debrisStyle preserve across preset changes and round-trip in VFX JSON', () => {
+  let state = createInitialVfxState();
+  assert.equal(state.shape.puffStyle, 'cel_billow');
+  assert.equal(state.shape.debrisStyle, 'pixel_cubes');
+
+  state.shape.puffStyle = 'voxel_blocks';
+  state.shape.debrisStyle = 'shard_crystals';
+  state = applyVfxPreset(state, 'Energy Disc');
+  assert.equal(state.archetype, 'energy_disc');
+  assert.equal(state.shape.puffStyle, 'voxel_blocks');
+  assert.equal(state.shape.debrisStyle, 'shard_crystals');
+
+  const jsonObj = generateVfxJson(state);
+  const root = jsonObj.blockstorm_vfx as Record<string, unknown>;
+  delete root['x-blockstorm-vfx-state'];
+
+  const parsedRaw = parseVfxJson(jsonObj);
+  assert.equal(parsedRaw.shape.puffStyle, 'voxel_blocks');
+  assert.equal(parsedRaw.shape.debrisStyle, 'shard_crystals');
+
+  // Verify remaining 5 new presets instantiate cleanly
+  for (const name of ['Aura Blast', 'Aura Charge', 'Earthquake', 'Flames Spiral', 'Lava Bubbles'] as const) {
+    const next = applyVfxPreset(state, name);
+    assert.equal(next.preset, name);
+  }
+});
+
+test('computeVfxFadeParams handles fadeInTime, fadeOutTime, proportional scaling, and all 5 fade styles', () => {
+  // Default style: 2.0s cycle, 0.5s in, 0.5s out
+  const start = computeVfxFadeParams(0, 2.0, 0.5, 0.5, 'default', 'loop');
+  assert.equal(start.inLevel, 0);
+  assert.equal(start.outLevel, 1);
+  assert.equal(start.envelope, 0);
+  assert.equal(start.styleIndex, 0);
+
+  const midIn = computeVfxFadeParams(0.25, 2.0, 0.5, 0.5, 'default', 'loop');
+  assert.ok(Math.abs(midIn.inLevel - 0.5) < 1e-6);
+  assert.equal(midIn.envelope, midIn.inLevel);
+
+  const plateau = computeVfxFadeParams(1.0, 2.0, 0.5, 0.5, 'default', 'loop');
+  assert.equal(plateau.inLevel, 1);
+  assert.equal(plateau.outLevel, 1);
+  assert.equal(plateau.envelope, 1);
+
+  const midOut = computeVfxFadeParams(1.75, 2.0, 0.5, 0.5, 'default', 'loop');
+  assert.ok(Math.abs(midOut.outLevel - 0.5) < 1e-6);
+  assert.equal(midOut.envelope, midOut.outLevel);
+
+  // Proportional scaling when fadeIn + fadeOut > duration
+  const scaledMid = computeVfxFadeParams(0.5, 1.0, 1.5, 1.5, 'tail_root', 'loop');
+  assert.equal(scaledMid.styleIndex, 1);
+  assert.ok(Math.abs(scaledMid.inLevel - 1.0) < 1e-6);
+  assert.ok(Math.abs(scaledMid.outLevel - 1.0) < 1e-6);
+
+  // Style indices for root_tail and inside_out
+  assert.equal(computeVfxFadeParams(0.5, 2.0, 0.2, 0.4, 'root_tail', 'loop').styleIndex, 2);
+  assert.equal(computeVfxFadeParams(0.5, 2.0, 0.2, 0.4, 'inside_out', 'loop').styleIndex, 3);
+
+  // None style stays at full envelope until once completion
+  const noneActive = computeVfxFadeParams(0.05, 2.0, 0.5, 0.5, 'none', 'once');
+  assert.equal(noneActive.styleIndex, 4);
+  assert.equal(noneActive.envelope, 1);
+  assert.equal(noneActive.completed, false);
+
+  const noneDone = computeVfxFadeParams(2.0, 2.0, 0.5, 0.5, 'none', 'once');
+  assert.equal(noneDone.completed, true);
+  assert.equal(noneDone.envelope, 0);
+});
+
+test('fadeInTime, fadeOutTime, and fadeStyle clamp, preserve across presets, and round-trip in VFX JSON', () => {
+  let state = createInitialVfxState();
+  assert.equal(state.shape.fadeInTime, 0.15);
+  assert.equal(state.shape.fadeOutTime, 0.35);
+  assert.equal(state.shape.fadeStyle, 'default');
+
+  state = clampVfxShape(state, 'fadeInTime', 12.0);
+  state = clampVfxShape(state, 'fadeOutTime', -3.0);
+  assert.equal(state.shape.fadeInTime, 5.0);
+  assert.equal(state.shape.fadeOutTime, 0.0);
+
+  state = clampVfxShape(state, 'fadeInTime', 0.45);
+  state = clampVfxShape(state, 'fadeOutTime', 0.85);
+  state.shape.fadeStyle = 'tail_root';
+
+  state = applyVfxPreset(state, 'Laser Beam');
+  assert.equal(state.shape.fadeInTime, 0.45);
+  assert.equal(state.shape.fadeOutTime, 0.85);
+  assert.equal(state.shape.fadeStyle, 'tail_root');
+
+  const jsonObj = generateVfxJson(state);
+  const root = jsonObj.blockstorm_vfx as Record<string, unknown>;
+  delete root['x-blockstorm-vfx-state'];
+
+  const parsedRaw = parseVfxJson(jsonObj);
+  assert.equal(parsedRaw.shape.fadeInTime, 0.45);
+  assert.equal(parsedRaw.shape.fadeOutTime, 0.85);
+  assert.equal(parsedRaw.shape.fadeStyle, 'tail_root');
+});
+
+test('Blockstorm Particle Events chains serialize, parse via raw schema and vfxLibrary, and resolve recursively', () => {
+  const leaf = renameVfxIdentifier(applyVfxPreset(createInitialVfxState(), 'Water Splash'), 'blockstorm:custom_splash');
+  let mid = renameVfxIdentifier(applyVfxPreset(createInitialVfxState(), 'Laser Beam'), 'blockstorm:custom_beam');
+  mid.events.atImpact.spawnVfx = {
+    enabled: true,
+    presetName: 'Water Splash',
+    sourceType: 'imported',
+    importedIdentifier: 'blockstorm:custom_splash',
+    importedConfig: leaf,
+  };
+  let root = renameVfxIdentifier(applyVfxPreset(createInitialVfxState(), 'Water Sphere'), 'blockstorm:custom_charge');
+  root.events.atEnd.spawnVfx = {
+    enabled: true,
+    presetName: 'Laser Beam',
+    sourceType: 'imported',
+    importedIdentifier: 'blockstorm:custom_beam',
+    importedConfig: mid,
+  };
+
+  // Full export + stripped snapshot raw schema parse
+  const exported = generateVfxJson(root);
+  const vfxRoot = exported.blockstorm_vfx as Record<string, unknown>;
+  delete vfxRoot['x-blockstorm-vfx-state'];
+
+  const parsedFromSchema = parseVfxJson(exported);
+  assert.equal(parsedFromSchema.events.atEnd.spawnVfx?.enabled, true);
+  assert.equal(parsedFromSchema.events.atEnd.spawnVfx?.importedIdentifier, 'blockstorm:custom_beam');
+
+  const resolvedMid = resolveChainedVfxState(parsedFromSchema.events.atEnd.spawnVfx);
+  assert.ok(resolvedMid);
+  assert.equal(resolvedMid.identifier, 'blockstorm:custom_beam');
+  assert.equal(resolvedMid.events.atImpact.spawnVfx?.enabled, true);
+  assert.equal(resolvedMid.events.atImpact.spawnVfx?.importedIdentifier, 'blockstorm:custom_splash');
+
+  const resolvedLeaf = resolveChainedVfxState(resolvedMid.events.atImpact.spawnVfx);
+  assert.ok(resolvedLeaf);
+  assert.equal(resolvedLeaf.identifier, 'blockstorm:custom_splash');
+  assert.equal(resolvedLeaf.archetype, 'water_splash');
+
+  // Identifier-only reference resolved via vfxLibrary
+  const refOnlyParsed = parseVfxJson(
+    {
+      format_version: '1.0.0',
+      blockstorm_vfx: {
+        identifier: 'blockstorm:ref_parent',
+        preset: 'Water Sphere',
+        archetype: 'water_sphere',
+        events: {
+          at_end: { vfx: 'blockstorm:custom_beam' },
+        },
+      },
+    },
+    { library: { 'blockstorm:custom_beam': mid } }
+  );
+  const resolvedViaLib = resolveChainedVfxState(refOnlyParsed.events.atEnd.spawnVfx, {
+    'blockstorm:custom_beam': mid,
+  });
+  assert.ok(resolvedViaLib);
+  assert.equal(resolvedViaLib.identifier, 'blockstorm:custom_beam');
+});
+
+test('examples/ 3-JSON water sphere charge -> water beam -> water splash chain validates cleanly with minimal glow', () => {
+  const chargeRaw = fs.readFileSync(path.join('examples', 'water_sphere_charge.vfx.json'), 'utf8');
+  const beamRaw = fs.readFileSync(path.join('examples', 'water_beam.vfx.json'), 'utf8');
+  const splashRaw = fs.readFileSync(path.join('examples', 'water_splash.vfx.json'), 'utf8');
+
+  const splash = parseVfxJson(splashRaw);
+  const beam = parseVfxJson(beamRaw);
+  const charge = parseVfxJson(chargeRaw);
+
+  assert.equal(charge.identifier, 'blockstorm:water_sphere_charge');
+  assert.equal(charge.archetype, 'water_sphere');
+  assert.equal(beam.identifier, 'blockstorm:water_beam');
+  assert.equal(beam.archetype, 'laser_beam');
+  assert.equal(splash.identifier, 'blockstorm:water_splash');
+  assert.equal(splash.archetype, 'water_splash');
+
+  // Minimal glow assertions across all 3 files
+  for (const cfg of [charge, beam, splash]) {
+    assert.ok(cfg.shader.emissiveBoost <= 1.25, `${cfg.identifier} emissiveBoost must remain minimal`);
+    assert.ok(cfg.shader.bloomStrength <= 0.35, `${cfg.identifier} bloomStrength must remain minimal`);
+    assert.ok(cfg.shader.glowRange <= 1.0, `${cfg.identifier} glowRange must remain minimal`);
+  }
+
+  // Chain linkage: charge (atEnd) -> beam (atImpact) -> splash
+  assert.equal(charge.events.atEnd.spawnVfx?.enabled, true);
+  assert.equal(charge.events.atEnd.spawnVfx?.importedIdentifier, 'blockstorm:water_beam');
+  const chainedBeam = resolveChainedVfxState(charge.events.atEnd.spawnVfx);
+  assert.ok(chainedBeam);
+  assert.equal(chainedBeam.events.atImpact.spawnVfx?.enabled, true);
+  assert.equal(chainedBeam.events.atImpact.spawnVfx?.importedIdentifier, 'blockstorm:water_splash');
+  const chainedSplash = resolveChainedVfxState(chainedBeam.events.atImpact.spawnVfx);
+  assert.ok(chainedSplash);
+  assert.equal(chainedSplash.archetype, 'water_splash');
+  assert.equal(chainedSplash.collision.snapToGround, false);
+
+  // Verify raycast impact point from charge origin toward Steve collider
+  const env = createInitialProjectState();
+  env.showEntityCollider = true;
+  env.mobEntity = 'steve';
+  const ray = raycastVfxSegments(
+    [charge.directional.offsetX, charge.directional.offsetY, charge.directional.offsetZ],
+    computeAimDirection(chainedBeam.directional.yaw, chainedBeam.directional.pitch),
+    chainedBeam.shape.length,
+    chainedBeam,
+    env
+  );
+  assert.equal(ray.impacts.length, 1);
+  assert.equal(ray.impacts[0].kind, 'entity');
+  assert.ok(Math.abs(ray.impacts[0].point[2] - 1.75) < 0.02);
+});
+
+test('16 new procedural VFX geometries produce valid non-empty indexed BufferGeometry with finite bounds', () => {
+  const builders = [
+    ['AuraMantle', () => buildAuraMantleGeometry(1, 2.2, 8)],
+    ['MegaDashShell', () => buildMegaDashShellGeometry(1, 3.2)],
+    ['SpikyImpactRing', () => buildSpikyImpactRingGeometry(0.6, 1.4, 14)],
+    ['ArchedCircuit', () => buildArchedCircuitGeometry(1.5, 2.0, 42)],
+    ['PunchShockShell', () => buildPunchShockShellGeometry(0.9, 1.2)],
+    ['TeardropDroplet', () => buildTeardropDropletGeometry(0.35, 0.9)],
+    ['DiamondShard', () => buildDiamondShardGeometry(0.25, 0.85, 7)],
+    ['BulletCrackBase', () => buildBulletCrackBaseGeometry(0.8, 12)],
+    ['NeedlePlume', () => buildNeedlePlumeGeometry(0.45, 2.6)],
+    ['SparkleFan', () => buildSparkleFanGeometry(0.4, 2.8, 13)],
+    ['SixAxisGlow', () => buildSixAxisGlowGeometry(1.4, 0.14)],
+    ['CylinderFlameColumn', () => buildCylinderFlameColumnGeometry(0.7, 3.5)],
+    ['OrganicAcidRing', () => buildOrganicAcidRingGeometry(0.5, 1.2, 7)],
+    ['AcidSplatDisc', () => buildAcidSplatDiscGeometry(1.2, 8)],
+    ['TwistedTornado', () => buildTwistedTornadoGeometry(3.0, 0.3, 1.2)],
+    ['ParabolicArcTube', () => buildParabolicArcTubeGeometry(3.0, 1.8, 0.08)],
+  ] as const;
+
+  for (const [label, create] of builders) {
+    const geom = create();
+    const pos = geom.getAttribute('position');
+    const uv = geom.getAttribute('uv');
+    const norm = geom.getAttribute('normal');
+    assert.ok(pos && pos.count > 0, `${label} missing vertices`);
+    assert.ok(uv && uv.count === pos.count, `${label} UV count mismatch`);
+    assert.ok(norm && norm.count === pos.count, `${label} normal count mismatch`);
+    const index = geom.getIndex();
+    assert.ok(index && index.count >= 3, `${label} missing triangle indices`);
+    for (let i = 0; i < pos.count; i++) {
+      assert.ok(Number.isFinite(pos.getX(i)), `${label} non-finite X`);
+      assert.ok(Number.isFinite(pos.getY(i)), `${label} non-finite Y`);
+      assert.ok(Number.isFinite(pos.getZ(i)), `${label} non-finite Z`);
+    }
+    geom.dispose();
+  }
+});
+
+test('pure emitter math helpers compute directional row, circle perimeter, and delayed projectile trajectories cleanly', () => {
+  const rowOrigin: [number, number, number] = [1, 0.5, 2];
+  const rowDir: [number, number, number] = [0, 0, 1];
+
+  const p0 = computeDirectionalRowPoint(rowOrigin, rowDir, 8.0, 5, 0, 0.05);
+  const pMid = computeDirectionalRowPoint(rowOrigin, rowDir, 8.0, 5, 2, 0.4);
+  const pEnd = computeDirectionalRowPoint(rowOrigin, rowDir, 8.0, 5, 4, 1.0);
+  assert.ok(Math.abs(p0.z - 2.35) < 1e-6);
+  assert.ok(pMid.z > p0.z && pMid.z < pEnd.z);
+  assert.ok(Math.abs(pEnd.z - 10.0) < 1e-6);
+
+  // Circle perimeter helper distributes around full radius
+  const c0 = computeCirclePerimeterPoint([0, 0, 0], 2.5, 4, 0);
+  const c1 = computeCirclePerimeterPoint([0, 0, 0], 2.5, 4, 1);
+  assert.ok(Math.abs(Math.hypot(c0.x, c0.z) - 2.5) < 1e-5);
+  assert.ok(Math.abs(Math.hypot(c1.x, c1.z) - 2.5) < 1e-5);
+  assert.ok(Math.hypot(c0.x - c1.x, c0.z - c1.z) > 2.0);
+
+  // Delayed projectile helper stays dormant before stagger delay and advances afterward
+  const before = computeDelayedProjectileState(0.05, 2, 4, 0.42);
+  assert.equal(before.active, false);
+  assert.equal(before.travel, 0);
+
+  const mid = computeDelayedProjectileState(0.45, 2, 4, 0.42);
+  assert.equal(mid.active, true);
+  assert.ok(mid.travel > 0 && mid.travel < 1);
+  assert.ok(mid.fade > 0);
+});
+
+test('parseVfxJson maps Dust (Directional) legacy preset alias to Side Dust', () => {
+  const parsed = parseVfxJson({
+    format_version: '1.0.0',
+    blockstorm_vfx: {
+      identifier: 'blockstorm:legacy_dust',
+      preset: 'Dust (Directional)',
+      archetype: 'side_dust',
+    },
+  });
+  assert.equal(parsed.preset, 'Side Dust');
+  assert.equal(parsed.archetype, 'side_dust');
+});
+
+test('parseVfxJson maps Straigth Nuke legacy typo alias to Straight Nuke', () => {
+  const parsed = parseVfxJson({
+    format_version: '1.0.0',
+    blockstorm_vfx: {
+      identifier: 'blockstorm:typo_nuke',
+      preset: 'Straigth Nuke',
+      archetype: 'straight_nuke',
+    },
+  });
+  assert.equal(parsed.preset, 'Straight Nuke');
+  assert.equal(parsed.archetype, 'straight_nuke');
+});
+
+test('parseVfxJson maps removed Kamehameha Charge And Blast legacy preset to Charge Blast', () => {
+  const parsed = parseVfxJson({
+    format_version: '1.0.0',
+    blockstorm_vfx: {
+      identifier: 'blockstorm:legacy_kame',
+      preset: 'Kamehameha Charge And Blast',
+      archetype: 'kamehameha_charge_and_blast',
+    },
+  });
+  assert.equal(parsed.preset, 'Charge Blast');
+  assert.equal(parsed.archetype, 'charge_blast');
+});
+
+test('Stylized Puffs Lifetime auto-tracks 25% of duration and Puff Play Count auto rolls back when exceeding duration', () => {
+  let state = createInitialVfxState();
+  assert.equal(state.shape.isPuffLifetimeCustom, false);
+  assert.equal(state.shape.puffLifetime, computeAutoPuffLifetime(state.shape.duration));
+  assert.equal(state.shape.playCount, 1);
+
+  // Changing duration updates puffLifetime to 25% while auto (4.0 -> 1.0, max 4 plays)
+  state = clampVfxShape(state, 'duration', 4.0);
+  assert.equal(state.shape.isPuffLifetimeCustom, false);
+  assert.equal(state.shape.puffLifetime, 1.0);
+  assert.equal(computeMaxPuffPlayCount(4.0, 1.0), 4);
+
+  // Attempting to set playCount above floor(duration / puffLifetime) rolls back to max (4)
+  state = clampVfxShape(state, 'playCount', 10);
+  assert.equal(state.shape.playCount, 4);
+
+  // Increasing puffLifetime to 2.0 auto rolls back playCount from 4 -> 2
+  state = clampVfxShape(state, 'puffLifetime', 2.0);
+  assert.equal(state.shape.isPuffLifetimeCustom, true);
+  assert.equal(state.shape.puffLifetime, 2.0);
+  assert.equal(state.shape.playCount, 2);
+
+  // Changing duration with custom lifetime preserves custom lifetime
+  state = clampVfxShape(state, 'duration', 8.0);
+  assert.equal(state.shape.puffLifetime, 2.0);
+  assert.equal(state.shape.isPuffLifetimeCustom, true);
+
+  // Shorter puff lifetime allows higher playCount and round-trips cleanly via raw JSON
+  state = clampVfxShape(state, 'puffLifetime', 0.5);
+  state = clampVfxShape(state, 'playCount', 0);
+  assert.equal(state.shape.playCount, 1);
+  state = clampVfxShape(state, 'playCount', 12.6);
+  assert.equal(state.shape.playCount, 13);
+
+  const exported = generateVfxJson(state);
+  const root = exported.blockstorm_vfx as Record<string, unknown>;
+  delete root['x-blockstorm-vfx-state'];
+  const parsed = parseVfxJson(exported);
+  assert.equal(parsed.shape.puffLifetime, 0.5);
+  assert.equal(parsed.shape.isPuffLifetimeCustom, true);
+  assert.equal(parsed.shape.playCount, 13);
+
+  // Resetting to auto re-links to 25% of current duration (8.0 -> 2.0) and rolls back playCount to 4
+  state = resetPuffLifetimeAuto(state);
+  assert.equal(state.shape.isPuffLifetimeCustom, false);
+  assert.equal(state.shape.puffLifetime, 2.0);
+  assert.equal(state.shape.playCount, 4);
+});
+
+test('unlockParameters allows manual numeric clampVfxShape values up to 999', () => {
+  let state = createInitialVfxState();
+  state = clampVfxShape(state, 'scale', 250, true);
+  state = clampVfxShape(state, 'swirl', -450, true);
+  assert.equal(state.shape.scale, 250);
+  assert.equal(state.shape.swirl, -450);
+
+  state = clampVfxShape(state, 'scale', 2500, true);
+  assert.equal(state.shape.scale, 999);
+});
+
+test('computeEffectiveShaderSettings applies global bloom, noGlow, and weight multipliers cleanly', () => {
+  const base = createInitialVfxState().shader;
+  const unchanged = computeEffectiveShaderSettings(base, DEFAULT_GLOBAL_SETTINGS);
+  assert.equal(unchanged.bloomEnabled, base.bloomEnabled);
+  assert.equal(unchanged.noGlow, base.noGlow);
+  assert.equal(unchanged.emissiveBoost, base.emissiveBoost);
+  assert.equal(unchanged.bloomStrength, base.bloomStrength);
+
+  const boosted = computeEffectiveShaderSettings(
+    { ...base, bloomEnabled: false, noGlow: true, emissiveBoost: 1.5, bloomStrength: 0.8 },
+    {
+      bloomOverride: 'force_on',
+      noGlowOverride: 'force_off',
+      glowBoostWeight: 2.0,
+      bloomIntensityWeight: 1.5,
+      unlockParameters: false,
+    }
+  );
+  assert.equal(boosted.bloomEnabled, true);
+  assert.equal(boosted.noGlow, false);
+  assert.ok(Math.abs(boosted.emissiveBoost - 3.0) < 1e-6);
+  assert.ok(Math.abs(boosted.bloomStrength - 1.2) < 1e-6);
+
+  const muted = computeEffectiveShaderSettings(
+    { ...base, bloomEnabled: true, noGlow: false },
+    {
+      ...DEFAULT_GLOBAL_SETTINGS,
+      bloomOverride: 'force_off',
+      noGlowOverride: 'force_on',
+    }
+  );
+  assert.equal(muted.bloomEnabled, false);
+  assert.equal(muted.noGlow, true);
+});
+
+test('all 6 new elemental Shader Color Ramp palettes exist in VFX_COLOR_PALETTES', () => {
+  const ids = new Set(VFX_COLOR_PALETTES.map((p) => p.id));
+  for (const id of ['rift', 'darkness', 'dwarf_sun', 'forest_green', 'bloody_pool', 'earth_core']) {
+    assert.ok(ids.has(id), `Missing color palette: ${id}`);
+  }
+});
+
+test('parseVfxJson maps removed Fireplace Smoke (Upwards) legacy preset to Smoke Trail', () => {
+  const parsed = parseVfxJson({
+    format_version: '1.0.0',
+    blockstorm_vfx: {
+      identifier: 'blockstorm:legacy_fireplace',
+      preset: 'Fireplace Smoke (Upwards)',
+      archetype: 'fireplace_smoke_upwards',
+    },
+  });
+  assert.equal(parsed.preset, 'Smoke Trail');
+  assert.equal(parsed.archetype, 'smoke_trail');
+});
+
+test('reworked procedural VFX geometry builders produce valid finite indexed BufferGeometry', () => {
+  const builders = [
+    ['ConductiveCircuit(88,0.5,18)', () => buildConductiveCircuitGeometry(88, 0.5, 18)],
+    ['SmoothAcidPuddle', () => buildSmoothAcidPuddleGeometry(1.2, 7)],
+    ['WavyAcidPool', () => buildWavyAcidPoolGeometry(1.4, 9)],
+    ['FluidAcidTornadoRibbon', () => buildFluidAcidTornadoRibbonGeometry(3.2, 0.35, 1.3)],
+    ['WindFlameRibbon', () => buildWindFlameRibbonGeometry(3.0, 0.4, 1.2)],
+    ['MoltenSplashArc', () => buildMoltenSplashArcGeometry(1.1, 0.85, 0.14)],
+    ['SlashRiftBlade', () => buildSlashRiftBladeGeometry(1.6, 0.45)],
+    ['EldritchTentacle', () => buildEldritchTentacleGeometry(2.2, 0.18, 5)],
+    ['ChakraAuraMantle', () => buildChakraAuraMantleGeometry(1.1, 2.4, 10)],
+    ['GeyserFlameCurtain', () => buildGeyserFlameCurtainGeometry(0.9, 3.2, 12)],
+    ['CurvedWindPanel', () => buildCurvedWindPanelGeometry(2.2, 1.4, 0.65)],
+    ['GroundRiftFissure', () => buildGroundRiftFissureGeometry(2.6, 0.55, 11)],
+    ['WhirlwindTorusBand', () => buildWhirlwindTorusBandGeometry(1.2, 0.16, 0.25)],
+  ] as const;
+
+  for (const [label, create] of builders) {
+    const geom = create();
+    const pos = geom.getAttribute('position');
+    const uv = geom.getAttribute('uv');
+    const norm = geom.getAttribute('normal');
+    assert.ok(pos && pos.count > 0, `${label} missing vertices`);
+    assert.ok(uv && uv.count === pos.count, `${label} UV count mismatch`);
+    assert.ok(norm && norm.count === pos.count, `${label} normal count mismatch`);
+    const index = geom.getIndex();
+    assert.ok(index && index.count >= 3, `${label} missing triangle indices`);
+    for (let i = 0; i < pos.count; i++) {
+      assert.ok(Number.isFinite(pos.getX(i)), `${label} non-finite X`);
+      assert.ok(Number.isFinite(pos.getY(i)), `${label} non-finite Y`);
+      assert.ok(Number.isFinite(pos.getZ(i)), `${label} non-finite Z`);
+    }
+    geom.dispose();
+  }
+});
+
+test('NeoForge 1.21.1 mod files generator packages build.gradle, neoforge.mods.toml, Java API, shaders, and assets cleanly', async () => {
+  const { generateNeoForgeModFiles, buildNeoForgeZipBlob } = await import('./neoforgeExport');
+  const vfxState = createInitialVfxState();
+  const files = generateNeoForgeModFiles(vfxState);
+
+  assert.ok(files.length >= 10, 'Expected at least 10 generated NeoForge mod files');
+  const paths = files.map((f) => f.path);
+
+  assert.ok(paths.includes('build.gradle'), 'Missing build.gradle');
+  assert.ok(paths.includes('settings.gradle'), 'Missing settings.gradle');
+  assert.ok(paths.includes('gradle.properties'), 'Missing gradle.properties');
+  assert.ok(paths.includes('src/main/resources/META-INF/neoforge.mods.toml'), 'Missing neoforge.mods.toml');
+  assert.ok(paths.includes('src/main/resources/pack.mcmeta'), 'Missing pack.mcmeta');
+  assert.ok(paths.includes('src/main/java/com/blockstorm/BlockstormMod.java'), 'Missing BlockstormMod.java');
+  assert.ok(paths.includes('src/main/java/com/blockstorm/api/BlockstormAPI.java'), 'Missing BlockstormAPI.java');
+  assert.ok(paths.includes('src/main/resources/assets/blockstorm/shaders/core/vfx_pixelated.fsh'), 'Missing GLSL fsh');
+  assert.ok(paths.includes('src/main/resources/assets/blockstorm/shaders/core/vfx_pixelated.vsh'), 'Missing GLSL vsh');
+
+  // Verify buildNeoForgeZipBlob generates a valid Blob
+  const blob = await buildNeoForgeZipBlob(vfxState);
+  assert.ok(blob && blob.size > 1000, `Expected zip blob size > 1000 bytes, got ${blob?.size}`);
+});

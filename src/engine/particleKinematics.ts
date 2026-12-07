@@ -656,6 +656,35 @@ export class ParticleSimulationEngine {
           vz = (this.rand() - 0.5) * 0.2 * spd;
           break;
         }
+        case 'fire_columns': {
+          // 5 roaring flame columns arranged forward along +Z with tight cylindrical swirl
+          const colIdx = Math.floor(this.rand() * 5);
+          const colAngle = this.rand() * Math.PI * 2;
+          const colRad = Math.sqrt(this.rand()) * 0.34;
+          const spacing = Math.max(0.75, r * 0.42);
+          lx = (colIdx % 2 === 0 ? 0.14 : -0.14) + Math.cos(colAngle) * colRad;
+          lz = 0.55 + colIdx * spacing + Math.sin(colAngle) * colRad;
+          ly = this.rand() * 0.22;
+          const heightMul = 0.85 + colIdx * 0.14;
+          vx = -Math.sin(colAngle) * 0.45 + (this.rand() - 0.5) * 0.35;
+          vy = spd * heightMul * (0.82 + this.rand() * 0.36);
+          vz = Math.cos(colAngle) * 0.45 + (this.rand() - 0.5) * 0.35;
+          break;
+        }
+        case 'suckle': {
+          // Spawn around a wide low-to-mid perimeter ring/dome and pull tightly into the core (no orb/circle)
+          const shellR = Math.max(1.2, r * (0.72 + this.rand() * 0.45));
+          const elevAngle = (this.rand() - 0.42) * Math.PI * 0.55;
+          const horizR = Math.cos(elevAngle) * shellR;
+          lx = Math.cos(theta) * horizR;
+          ly = Math.sin(elevAngle) * shellR * 0.68 + 0.15;
+          lz = Math.sin(theta) * horizR;
+          const distToCore = Math.hypot(lx, ly, lz) || 1;
+          vx = (-lx / distToCore) * spd * 0.55;
+          vy = (-ly / distToCore) * spd * 0.55;
+          vz = (-lz / distToCore) * spd * 0.55;
+          break;
+        }
         case 'rain':
           ly = r * 1.5;
           lx = (this.rand() * 2 - 1) * r;
@@ -1187,6 +1216,31 @@ export class ParticleSimulationEngine {
           p.vx += (rx / d) * 4.5 * clampedDt;
           p.vy += (ry / d) * 4.5 * clampedDt;
           p.vz += (rz / d) * 4.5 * clampedDt;
+        } else if (activeCfg.motionPattern === 'suckle') {
+          // Strong inward acceleration concentrating into the core, snapping off once absorbed
+          const rx = originX - p.x;
+          const ry = originY - p.y;
+          const rz = originZ - p.z;
+          const d = Math.hypot(rx, ry, rz) || 0.05;
+          if (d < 0.22) {
+            p.vx *= 0.25;
+            p.vy *= 0.25;
+            p.vz *= 0.25;
+            p.age = Math.max(p.age, p.lifetime * 0.9);
+          } else {
+            const pull = (8.8 + 4.2 / Math.max(0.35, d)) * clampedDt;
+            p.vx += (rx / d) * pull;
+            p.vy += (ry / d) * pull;
+            p.vz += (rz / d) * pull;
+            if (swirl > 0.05) {
+              const horiz = Math.hypot(rx, rz) || 0.1;
+              p.vx += (-rz / horiz) * swirl * 0.9 * clampedDt;
+              p.vz += (rx / horiz) * swirl * 0.9 * clampedDt;
+            }
+          }
+        } else if (activeCfg.motionPattern === 'fire_columns') {
+          p.vx += Math.sin(p.age * 9.0 + p.phase) * 0.9 * clampedDt;
+          p.vz += Math.cos(p.age * 8.2 + p.phase) * 0.9 * clampedDt;
         } else if (activeCfg.motionPattern === 'four_d') {
           p.vx += Math.sin(p.age * 5.0 + p.phase) * clampedDt * 2.2;
           p.vz += Math.cos(p.age * 4.2 + p.phase) * clampedDt * 2.2;

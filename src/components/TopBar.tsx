@@ -5,6 +5,7 @@ import {
   Check,
   Download,
   Pencil,
+  Settings,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -22,11 +23,12 @@ interface TopBarProps {
   onRenameIdentifier: (nextIdentifier: string) => void;
   onToggleGuide: () => void;
   onOpenCompatibilityModal: () => void;
+  onOpenSettings: () => void;
   onResetProject: () => void;
   onSaveJson: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({
+export const TopBar: React.FC<TopBarProps> = React.memo(({
   editorMode,
   identifier,
   target,
@@ -35,6 +37,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onRenameIdentifier,
   onToggleGuide,
   onOpenCompatibilityModal,
+  onOpenSettings,
   onResetProject,
   onSaveJson,
 }) => {
@@ -182,6 +185,18 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
+          onClick={onOpenSettings}
+          data-testid="settings-open-btn"
+          data-guide="Blockstorm Particle Settings (ESC) | Open global HDR bloom, glow weight, No Glow, and Unlock Parameters overrides."
+          title="Blockstorm Particle Settings (ESC)"
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-semibold bg-[#121418] border-white/10 text-slate-300 hover:text-white hover:border-violet-400/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>ESC</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onResetProject}
           data-guide="Reset Defaults | Restores all controls in the active editor back to their factory starter values."
           className="hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -208,4 +223,4 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
     </header>
   );
-};
+});

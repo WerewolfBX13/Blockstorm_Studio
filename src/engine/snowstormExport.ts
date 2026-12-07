@@ -220,10 +220,12 @@ function buildDirectionVector(state: ParticleProjectState): [string, string, str
     case 'smoke':
     case 'fireplace_smoke':
     case 'gas':
+    case 'fire_columns':
       return ['math.random(-0.2, 0.2)', '1', 'math.random(-0.2, 0.2)'];
     case 'outside_inside':
     case 'gravity_pull':
     case 'kamehameha_charge':
+    case 'suckle':
       return ['inwards', 'inwards', 'inwards'];
     default:
       return ['outwards', 'outwards', 'outwards'];

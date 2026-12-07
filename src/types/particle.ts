@@ -39,6 +39,8 @@ export const FLOW_PRESETS = [
   'Magazine Shells',
   'Bullet',
   '4D',
+  'Fire Columns',
+  'Suckle',
   'Custom',
 ] as const;
 
@@ -149,7 +151,9 @@ export type MotionPattern =
   | 'splat'
   | 'magazine_shells'
   | 'bullet'
-  | 'four_d';
+  | 'four_d'
+  | 'fire_columns'
+  | 'suckle';
 
 export interface EmissionSettings {
   spawnSpeed: number; // 0.1 - 60s

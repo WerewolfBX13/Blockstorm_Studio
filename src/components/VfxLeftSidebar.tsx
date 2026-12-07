@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Search, Upload, X } from 'lucide-react';
+import { RotateCcw, Search, Upload, X } from 'lucide-react';
 import { FLOW_PRESETS, ParticleProjectState } from '../types/particle';
 import {
   VFX_PRESETS,
@@ -7,17 +7,23 @@ import {
   VfxBlendMode,
   VfxCategory,
   VfxCollideTarget,
+  VfxDebrisStyle,
+  VfxFadeStyle,
   VfxHitBehavior,
   VfxLeftTab,
   VfxPixelMode,
   VfxProjectState,
+  VfxPuffStyle,
 } from '../types/vfx';
 import {
   VFX_PRESET_DEFINITIONS,
   applyVfxPreset,
   clampVfxShape,
+  computeMaxPuffPlayCount,
+  resetPuffLifetimeAuto,
 } from '../engine/vfxPresets';
 import { parseSnowstormJson } from '../engine/snowstormImport';
+import { parseVfxJson } from '../engine/vfxImport';
 import { BUILTIN_SOUNDS } from '../utils/soundSynth';
 import { clamp } from '../engine/stateRules';
 import { ORBIT_STYLE_OPTIONS } from '../engine/orbitMath';
@@ -25,17 +31,20 @@ import { ORBIT_STYLE_OPTIONS } from '../engine/orbitMath';
 interface VfxLeftSidebarProps {
   state: VfxProjectState;
   particleLibrary: Record<string, ParticleProjectState>;
+  vfxLibrary: Record<string, VfxProjectState>;
   onChangeState: (updater: (prev: VfxProjectState) => VfxProjectState) => void;
   onRegisterLibraryParticle?: (cfg: ParticleProjectState) => void;
+  onRegisterLibraryVfx?: (cfg: VfxProjectState) => void;
   recentEvents: string[];
+  unlockParameters?: boolean;
 }
 
 const TABS: { id: VfxLeftTab; label: string; guide: string }[] = [
-  { id: 'presets', label: 'Effects', guide: 'Effects Tab | Choose from 44 pixelated shader VFX presets and tune scale, length, duration, and 3D debris count.' },
+  { id: 'presets', label: 'Effects', guide: `Effects Tab | Choose from ${VFX_PRESETS.length} pixelated shader VFX presets and tune scale, length, duration, 3D debris style, and puff style.` },
   { id: 'shader', label: 'Shader', guide: 'Shader Tab | Control UV pixel snapping, cel-shaded color bands, surface blending, double-sided faces, and Fresnel glow.' },
   { id: 'directional', label: 'Aim', guide: 'Aim Tab | Steer directional beams, breath cones, and bending trails using aiming modes, yaw/pitch/roll, and origin offsets.' },
   { id: 'collision', label: 'Physics', guide: 'Physics Tab | Configure hitbox contact rules (Stop, Hollow Behind, Skip, Bounce), ground snapping, and debris physics.' },
-  { id: 'events', label: 'Events', guide: 'Events Tab | Attach SFX or stacked .particle.json bursts on Start, Impact, Peak, or Expire.' },
+  { id: 'events', label: 'Events', guide: 'Events Tab | Attach SFX, .particle.json bursts, or chained Blockstorm .vfx.json effects on Start, Impact, Peak, or Expire.' },
 ];
 
 const CATEGORIES: VfxCategory[] = [
@@ -85,6 +94,28 @@ const HIT_BEHAVIORS: { id: VfxHitBehavior; label: string; sub: string }[] = [
   { id: 'pass', label: 'Pass Through', sub: 'No Clip' },
 ];
 
+const DEBRIS_STYLES: { id: VfxDebrisStyle; label: string }[] = [
+  { id: 'pixel_cubes', label: 'Pixel Cubes' },
+  { id: 'shard_crystals', label: 'Shard Crystals' },
+  { id: 'ember_motes', label: 'Ember Motes' },
+  { id: 'stone_chunks', label: 'Stone Chunks' },
+];
+
+const PUFF_STYLES: { id: VfxPuffStyle; label: string }[] = [
+  { id: 'cel_billow', label: 'Cel Billows' },
+  { id: 'voxel_blocks', label: 'Voxel Cubes' },
+  { id: 'wispy_rings', label: 'Ghost Wisps' },
+  { id: 'soft_clouds', label: 'Soft Clouds' },
+];
+
+const FADE_STYLES: { id: VfxFadeStyle; label: string }[] = [
+  { id: 'default', label: 'Default' },
+  { id: 'tail_root', label: 'Tail -> Root' },
+  { id: 'root_tail', label: 'Root -> Tail' },
+  { id: 'inside_out', label: 'Inside Out' },
+  { id: 'none', label: 'None' },
+];
+
 interface SliderRowProps {
   id: string;
   label: string;
@@ -95,10 +126,11 @@ interface SliderRowProps {
   unit?: string;
   hint?: string;
   guide?: string;
+  unlockMax?: boolean;
   onChange: (val: number) => void;
 }
 
-const SliderRow: React.FC<SliderRowProps> = ({
+const SliderRow: React.FC<SliderRowProps> = React.memo(({
   id,
   label,
   value,
@@ -108,41 +140,54 @@ const SliderRow: React.FC<SliderRowProps> = ({
   unit = '',
   hint,
   guide,
+  unlockMax = false,
   onChange,
-}) => (
-  <div className="space-y-1" data-guide={guide}>
-    <div className="flex items-center justify-between gap-2">
-      <label htmlFor={id} className="text-xs font-medium text-slate-200">
-        {label}
-      </label>
-      <div className="flex items-center gap-1">
-        <input
-          id={`${id}-num`}
-          aria-label={`${label} value`}
-          type="number"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          onChange={(e) => onChange(parseFloat(e.target.value) || min)}
-          className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border border-white/10 rounded text-slate-100 focus:outline-none focus:border-violet-400"
-        />
-        {unit && <span className="text-[11px] text-slate-400 font-mono w-4">{unit}</span>}
+}) => {
+  const numMin = unlockMax && min < 0 ? -999 : min;
+  const numMax = unlockMax ? Math.max(max, 999) : max;
+  const sliderVal = Math.min(max, Math.max(min, value));
+  return (
+    <div className="space-y-1" data-guide={guide}>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="text-xs font-medium text-slate-200">
+          {label}
+        </label>
+        <div className="flex items-center gap-1">
+          <input
+            id={`${id}-num`}
+            aria-label={`${label} value`}
+            type="number"
+            min={numMin}
+            max={numMax}
+            step={step}
+            value={value}
+            onChange={(e) => {
+              const parsed = parseFloat(e.target.value);
+              onChange(Number.isFinite(parsed) ? parsed : min);
+            }}
+            className={`w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border rounded text-slate-100 focus:outline-none focus:border-violet-400 ${
+              unlockMax && (value > max || value < min)
+                ? 'border-amber-400/70'
+                : 'border-white/10'
+            }`}
+          />
+          {unit && <span className="text-[11px] text-slate-400 font-mono w-4">{unit}</span>}
+        </div>
       </div>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={sliderVal}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="w-full h-1.5 bg-[#121418] rounded-lg cursor-pointer accent-violet-400"
+      />
+      {hint && <p className="text-[11px] text-slate-400 leading-tight">{hint}</p>}
     </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="w-full h-1.5 bg-[#121418] rounded-lg cursor-pointer accent-violet-400"
-    />
-    {hint && <p className="text-[11px] text-slate-400 leading-tight">{hint}</p>}
-  </div>
-);
+  );
+});
 
 interface YesNoSwitchProps {
   id: string;
@@ -204,30 +249,40 @@ const YesNoSwitch: React.FC<YesNoSwitchProps> = ({
   </div>
 );
 
-export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
+export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
   state,
   particleLibrary,
+  vfxLibrary,
   onChangeState,
   onRegisterLibraryParticle,
+  onRegisterLibraryVfx,
   recentEvents,
+  unlockParameters = false,
 }) => {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<VfxCategory>('All');
+  const [eventImportError, setEventImportError] = useState<string | null>(null);
+  const maxPuffPlayCount = computeMaxPuffPlayCount(state.shape.duration, state.shape.puffLifetime);
 
   const eventFileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingEventImport = useRef<{
     key: 'atStart' | 'atImpact' | 'atPeak' | 'atEnd';
-    kind: 'audio' | 'particle';
+    kind: 'audio' | 'particle' | 'vfx';
   } | null>(null);
 
   const triggerEventImport = (
     key: 'atStart' | 'atImpact' | 'atPeak' | 'atEnd',
-    kind: 'audio' | 'particle'
+    kind: 'audio' | 'particle' | 'vfx'
   ) => {
+    setEventImportError(null);
     pendingEventImport.current = { key, kind };
     if (eventFileInputRef.current) {
       eventFileInputRef.current.accept =
-        kind === 'audio' ? 'audio/*,.wav,.ogg,.mp3' : '.json,.particle.json,application/json';
+        kind === 'audio'
+          ? 'audio/*,.wav,.ogg,.mp3'
+          : kind === 'vfx'
+            ? '.json,.vfx.json,application/json'
+            : '.json,.particle.json,.vfx.json,application/json';
       eventFileInputRef.current.value = '';
       eventFileInputRef.current.click();
     }
@@ -237,6 +292,7 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
     const file = e.target.files?.[0];
     const target = pendingEventImport.current;
     if (!file || !target) return;
+    setEventImportError(null);
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -263,29 +319,59 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
         }));
       } else {
         try {
-          const parsed = parseSnowstormJson(resultText, {
-            fallbackFilename: file.name,
-            library: particleLibrary,
-          });
-          onRegisterLibraryParticle?.(parsed);
-          onChangeState((p) => ({
-            ...p,
-            events: {
-              ...p.events,
-              [target.key]: {
-                ...p.events[target.key],
-                spawnParticle: {
-                  enabled: true,
-                  presetName: parsed.flowPreset,
-                  sourceType: 'imported',
-                  importedIdentifier: parsed.identifier,
-                  importedConfig: parsed,
+          const rawObj = JSON.parse(resultText) as Record<string, unknown>;
+          const isBlockstormVfx = Boolean(rawObj?.blockstorm_vfx);
+          const isVanillaParticle = Boolean(rawObj?.particle_effect);
+
+          if (target.kind === 'vfx' || (target.kind === 'particle' && isBlockstormVfx && !isVanillaParticle)) {
+            const parsedVfx = parseVfxJson(rawObj, {
+              fallbackFilename: file.name,
+              library: vfxLibrary,
+            });
+            onRegisterLibraryVfx?.(parsedVfx);
+            onChangeState((p) => ({
+              ...p,
+              events: {
+                ...p.events,
+                [target.key]: {
+                  ...p.events[target.key],
+                  spawnVfx: {
+                    enabled: true,
+                    presetName: parsedVfx.preset,
+                    sourceType: 'imported',
+                    importedIdentifier: parsedVfx.identifier,
+                    importedConfig: parsedVfx,
+                  },
                 },
               },
-            },
-          }));
-        } catch {
-          // Ignore malformed JSON silently
+            }));
+          } else {
+            const parsed = parseSnowstormJson(resultText, {
+              fallbackFilename: file.name,
+              library: particleLibrary,
+            });
+            onRegisterLibraryParticle?.(parsed);
+            onChangeState((p) => ({
+              ...p,
+              events: {
+                ...p.events,
+                [target.key]: {
+                  ...p.events[target.key],
+                  spawnParticle: {
+                    enabled: true,
+                    presetName: parsed.flowPreset,
+                    sourceType: 'imported',
+                    importedIdentifier: parsed.identifier,
+                    importedConfig: parsed,
+                  },
+                },
+              },
+            }));
+          }
+        } catch (err) {
+          setEventImportError(
+            err instanceof Error ? err.message : 'Failed to parse imported event JSON.'
+          );
         }
       }
     };
@@ -301,14 +387,22 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
     const q = search.trim().toLowerCase();
     return VFX_PRESETS.filter((name) => {
       const def = VFX_PRESET_DEFINITIONS[name];
+      if (!def) return false;
       const catOk = category === 'All' || def.category === category;
-      const qOk = !q || name.toLowerCase().includes(q) || def.description.toLowerCase().includes(q);
+      const qOk =
+        !q ||
+        name.toLowerCase().includes(q) ||
+        (Boolean(def.description) && def.description.toLowerCase().includes(q));
       return catOk && qOk;
     });
   }, [search, category]);
 
-  const activeDef = VFX_PRESET_DEFINITIONS[state.preset];
+  const activeDef =
+    VFX_PRESET_DEFINITIONS[state.preset] ||
+    VFX_PRESET_DEFINITIONS['Hexagon Shield'] ||
+    Object.values(VFX_PRESET_DEFINITIONS)[0];
   const importedParticleIds = useMemo(() => Object.keys(particleLibrary), [particleLibrary]);
+  const importedVfxIds = useMemo(() => Object.keys(vfxLibrary), [vfxLibrary]);
 
   return (
     <aside
@@ -409,22 +503,26 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               <div className="grid grid-cols-2 gap-1.5 max-h-60 overflow-y-auto p-1 bg-[#121418] rounded-md border border-white/10">
                 {filtered.map((preset) => {
                   const selected = state.preset === preset;
-                  const def = VFX_PRESET_DEFINITIONS[preset];
+                  const def = VFX_PRESET_DEFINITIONS[preset] || activeDef;
+                  const cat =
+                    def?.category && CATEGORY_DOTS[def.category as Exclude<VfxCategory, 'All'>]
+                      ? def.category
+                      : 'Arcane';
+                  const dotClass =
+                    CATEGORY_DOTS[cat as Exclude<VfxCategory, 'All'>] || 'bg-violet-400';
                   return (
                     <button
                       key={preset}
                       type="button"
                       onClick={() => onChangeState((p) => applyVfxPreset(p, preset))}
-                      title={`${preset} (${def.category}) - ${def.description}`}
-                      className={`flex items-center gap-1.5 px-2 py-1.5 text-left rounded border transition-all cursor-pointer ${
+                      title={`${preset} (${cat}) - ${def?.description || ''}`}
+                      className={`flex items-center gap-1.5 px-2 py-1.5 text-left rounded border transition-colors cursor-pointer ${
                         selected
                           ? 'bg-violet-500/20 border-violet-400 text-violet-200'
                           : 'bg-[#181c23] border-white/5 text-slate-300 hover:border-white/25 hover:bg-[#1e232d]'
                       }`}
                     >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${CATEGORY_DOTS[def.category]}`}
-                      />
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
                       <span className="text-[11px] font-medium truncate flex-1">{preset}</span>
                     </button>
                   );
@@ -438,10 +536,16 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
 
               <div className="p-2.5 rounded-md bg-[#121418] border border-white/10 space-y-1">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-100">{activeDef.name}</span>
-                  <span className="text-[11px] text-violet-300 font-mono">{activeDef.category}</span>
+                  <span className="font-semibold text-slate-100">
+                    {activeDef?.name || state.preset || 'VFX Preset'}
+                  </span>
+                  <span className="text-[11px] text-violet-300 font-mono">
+                    {activeDef?.category || 'Arcane'}
+                  </span>
                 </div>
-                <p className="text-[11px] text-slate-400 leading-snug">{activeDef.description}</p>
+                <p className="text-[11px] text-slate-400 leading-snug">
+                  {activeDef?.description || 'Custom blockstorm shader effect.'}
+                </p>
               </div>
             </section>
 
@@ -457,8 +561,9 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 max={6.0}
                 step={0.05}
                 unit="b"
+                unlockMax={unlockParameters}
                 guide="Radius / Scale | Overall radius or width of the VFX geometry measured in Minecraft blocks."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'scale', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'scale', v, unlockParameters))}
               />
               <SliderRow
                 id="vfx-length"
@@ -468,8 +573,9 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 max={20.0}
                 step={0.1}
                 unit="b"
+                unlockMax={unlockParameters}
                 guide="Length / Height | Controls how far beams, breath cones, and projectile streams extend, or how tall geysers and tornados rise."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'length', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'length', v, unlockParameters))}
               />
               <SliderRow
                 id="vfx-thickness"
@@ -478,8 +584,9 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 min={0.05}
                 max={1.5}
                 step={0.05}
+                unlockMax={unlockParameters}
                 guide="Beam / Border Width | Adjusts hex border line stroke weight or cylinder beam radius."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'thickness', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'thickness', v, unlockParameters))}
               />
               <SliderRow
                 id="vfx-duration"
@@ -489,9 +596,66 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 max={10.0}
                 step={0.1}
                 unit="s"
+                unlockMax={unlockParameters}
                 guide="Effect Duration | Lifetime of one cycle in seconds. In Play Once mode the VFX smoothly fades out and stops when complete."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'duration', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'duration', v, unlockParameters))}
               />
+              <SliderRow
+                id="vfx-fade-in"
+                label="Fade-In Time"
+                value={state.shape.fadeInTime}
+                min={0}
+                max={5.0}
+                step={0.05}
+                unit="s"
+                unlockMax={unlockParameters}
+                guide="Fade-In Time | Seconds to ramp opacity in at the start of each cycle (automatically scaled if Fade-In + Fade-Out exceeds Duration)."
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'fadeInTime', v, unlockParameters))}
+              />
+              <SliderRow
+                id="vfx-fade-out"
+                label="Fade-Out Time"
+                value={state.shape.fadeOutTime}
+                min={0}
+                max={5.0}
+                step={0.05}
+                unit="s"
+                unlockMax={unlockParameters}
+                guide="Fade-Out Time | Seconds to fade opacity out at the end of each cycle."
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'fadeOutTime', v, unlockParameters))}
+              />
+              <div
+                className="space-y-1.5"
+                data-guide="Fade Style | Choose Default (uniform), Tail -> Root, Root -> Tail, Inside Out (core to rim), or None (instant cut)."
+              >
+                <span className="text-[11px] font-medium text-slate-300 block">Fade Style</span>
+                <div className="grid grid-cols-2 gap-1">
+                  {FADE_STYLES.map((fs) => {
+                    const active = state.shape.fadeStyle === fs.id;
+                    return (
+                      <button
+                        key={fs.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeState((p) => ({
+                            ...p,
+                            shape: { ...p.shape, fadeStyle: fs.id },
+                          }))
+                        }
+                        className={`px-2 py-1 text-[11px] rounded border transition-colors cursor-pointer whitespace-nowrap truncate ${
+                          fs.id === 'none' ? 'col-span-2' : ''
+                        } ${
+                          active
+                            ? 'bg-violet-500/20 border-violet-400 text-violet-200 font-semibold'
+                            : 'bg-[#121418] border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {fs.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <SliderRow
                 id="vfx-anim-speed"
                 label="Shader Speed"
@@ -500,8 +664,9 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 max={5.0}
                 step={0.1}
                 unit="x"
+                unlockMax={unlockParameters}
                 guide="Shader Speed | Time multiplier for UV scrolling, rotations, and orbital parts."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'animSpeed', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'animSpeed', v, unlockParameters))}
               />
               <SliderRow
                 id="vfx-swirl"
@@ -510,8 +675,9 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 min={-10}
                 max={10}
                 step={0.2}
+                unlockMax={unlockParameters}
                 guide="Swirl / Twist | Twists spiral ribbons, tornado columns, and orbiting debris velocity."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'swirl', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'swirl', v, unlockParameters))}
               />
               <SliderRow
                 id="vfx-turbulence"
@@ -520,8 +686,9 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 min={0}
                 max={2.0}
                 step={0.05}
+                unlockMax={unlockParameters}
                 guide="Turbulence / Wave | Controls vertex displacement flutter on organic spheres, breath cones, and plumes."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'turbulence', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'turbulence', v, unlockParameters))}
               />
               <SliderRow
                 id="vfx-debris"
@@ -530,9 +697,42 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 min={0}
                 max={120}
                 step={2}
+                unlockMax={unlockParameters}
                 guide="3D Pixel Debris | Spawns blocky 3D voxel shards and motes around the effect that react to debris gravity and bounce."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'debrisCount', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'debrisCount', v, unlockParameters))}
               />
+
+              <div
+                className="space-y-1.5"
+                data-guide="Debris Style | Switches 3D debris geometry between Pixel Cubes, Shard Crystals, Ember Motes, and Craggy Stone Chunks."
+              >
+                <span className="text-[11px] font-medium text-slate-300 block">Debris Style</span>
+                <div className="grid grid-cols-2 gap-1">
+                  {DEBRIS_STYLES.map((ds) => {
+                    const active = state.shape.debrisStyle === ds.id;
+                    return (
+                      <button
+                        key={ds.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeState((p) => ({
+                            ...p,
+                            shape: { ...p.shape, debrisStyle: ds.id },
+                          }))
+                        }
+                        className={`px-2 py-1 text-[11px] rounded border transition-colors cursor-pointer whitespace-nowrap truncate ${
+                          active
+                            ? 'bg-violet-500/20 border-violet-400 text-violet-200 font-semibold'
+                            : 'bg-[#121418] border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {ds.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <SliderRow
                 id="vfx-puff-density"
                 label="Stylized Puffs"
@@ -540,9 +740,128 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 min={0}
                 max={48}
                 step={2}
+                unlockMax={unlockParameters}
                 guide="Stylized Puffs | Adds multi-layer billowing cel-shaded fire/smoke puff clusters, velocity spark streaks, and ground scorch decals."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'puffDensity', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'puffDensity', v, unlockParameters))}
               />
+
+              <div
+                className="space-y-1"
+                data-guide="Stylized Puffs Lifetime | Controls how long each spawned puff lasts in seconds. Automatically follows 25% of Effect Duration until adjusted manually."
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <label
+                      htmlFor="vfx-puff-lifetime"
+                      className="text-xs font-medium text-slate-200 truncate"
+                    >
+                      Stylized Puffs Lifetime
+                    </label>
+                    {state.shape.isPuffLifetimeCustom ? (
+                      <button
+                        type="button"
+                        onClick={() => onChangeState((p) => resetPuffLifetimeAuto(p))}
+                        title="Reset puff lifetime to auto-track 25% of Effect Duration"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-violet-500/20 text-violet-200 border border-violet-400/40 hover:bg-violet-500/30 cursor-pointer shrink-0"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" />
+                        Auto 25%
+                      </button>
+                    ) : (
+                      <span className="text-[10px] font-mono text-emerald-300/90 shrink-0">
+                        Auto 25%
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <input
+                      id="vfx-puff-lifetime-num"
+                      aria-label="Stylized Puffs Lifetime value"
+                      type="number"
+                      min={0.05}
+                      max={unlockParameters ? 999 : 10.0}
+                      step={0.05}
+                      value={state.shape.puffLifetime}
+                      onChange={(e) =>
+                        onChangeState((p) =>
+                          clampVfxShape(
+                            p,
+                            'puffLifetime',
+                            parseFloat(e.target.value) || 0.05,
+                            unlockParameters
+                          )
+                        )
+                      }
+                      className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border border-white/10 rounded text-slate-100 focus:outline-none focus:border-violet-400"
+                    />
+                    <span className="text-[11px] text-slate-400 font-mono w-4">s</span>
+                  </div>
+                </div>
+                <input
+                  id="vfx-puff-lifetime"
+                  type="range"
+                  min={0.05}
+                  max={10.0}
+                  step={0.05}
+                  value={Math.min(10.0, Math.max(0.05, state.shape.puffLifetime))}
+                  onChange={(e) =>
+                    onChangeState((p) =>
+                      clampVfxShape(p, 'puffLifetime', parseFloat(e.target.value), unlockParameters)
+                    )
+                  }
+                  className="w-full h-1.5 bg-[#121418] rounded-lg cursor-pointer accent-violet-400"
+                />
+                <p className="text-[11px] text-slate-400 leading-tight">
+                  {state.shape.isPuffLifetimeCustom
+                    ? 'Custom lifetime override active. Click Auto 25% to re-link to Effect Duration.'
+                    : 'Auto-linked to 25% of Effect Duration. Drag to set a custom lifetime.'}
+                </p>
+              </div>
+
+              <SliderRow
+                id="vfx-play-count"
+                label="Puff Play Count"
+                value={state.shape.playCount}
+                min={1}
+                max={maxPuffPlayCount}
+                step={1}
+                unit="x"
+                hint={`Replays Stylized Puffs within one Effect Duration (max ${maxPuffPlayCount}x; auto rolls back if plays × lifetime exceeds duration).`}
+                guide="Puff Play Count | How many consecutive times Stylized Puffs replay after their lifetime ends inside a single Effect Duration. Automatically rolls back when total puff time exceeds Effect Duration."
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'playCount', v, unlockParameters))}
+              />
+
+              <div
+                className="space-y-1.5"
+                data-guide="Puff Style | Switches Stylized Puffs geometry between Cel Billows, Voxel Cubes, Ghost Wisps, and Soft Clouds."
+              >
+                <span className="text-[11px] font-medium text-slate-300 block">Puff Style</span>
+                <div className="grid grid-cols-2 gap-1">
+                  {PUFF_STYLES.map((ps) => {
+                    const active = state.shape.puffStyle === ps.id;
+                    return (
+                      <button
+                        key={ps.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeState((p) => ({
+                            ...p,
+                            shape: { ...p.shape, puffStyle: ps.id },
+                          }))
+                        }
+                        className={`px-2 py-1 text-[11px] rounded border transition-colors cursor-pointer whitespace-nowrap truncate ${
+                          active
+                            ? 'bg-violet-500/20 border-violet-400 text-violet-200 font-semibold'
+                            : 'bg-[#121418] border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {ps.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <SliderRow
                 id="vfx-billow-amount"
                 label="3D Cloud Billow"
@@ -550,8 +869,9 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                 min={0}
                 max={1.5}
                 step={0.05}
+                unlockMax={unlockParameters}
                 guide="3D Cloud Billow | Displaces mesh vertices with 3D fractal noise so explosions, clouds, and breath plumes break out of smooth spheres."
-                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'billowAmount', v))}
+                onChange={(v) => onChangeState((p) => clampVfxShape(p, 'billowAmount', v, unlockParameters))}
               />
             </section>
           </>
@@ -610,12 +930,16 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               max={64}
               step={2}
               unit="px"
+              unlockMax={unlockParameters}
               hint="Lower values = chunkier retro Minecraft shader texels"
               guide="Pixel Grid Density | Sets UV snapping resolution. Lower numbers produce chunkier retro pixel art blocks."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  shader: { ...p.shader, pixelResolution: Math.round(clamp(v, 8, 64)) },
+                  shader: {
+                    ...p.shader,
+                    pixelResolution: Math.round(clamp(v, 8, unlockParameters ? 999 : 64)),
+                  },
                 }))
               }
             />
@@ -626,12 +950,16 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={2}
               max={16}
               step={1}
+              unlockMax={unlockParameters}
               hint="Quantizes smooth gradients into crisp cel-shaded pixel bands"
               guide="Color Band Steps | Posterizes gradients into discrete color steps for stylized cel-shading."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  shader: { ...p.shader, colorSteps: Math.round(clamp(v, 2, 16)) },
+                  shader: {
+                    ...p.shader,
+                    colorSteps: Math.round(clamp(v, 2, unlockParameters ? 999 : 16)),
+                  },
                 }))
               }
             />
@@ -708,11 +1036,12 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                   max={32}
                   step={0.1}
                   unit="b"
+                  unlockMax={unlockParameters}
                   guide="Glow Range | Configures maximum light propagation distance (0.1 to 32 blocks, default 2 blocks)."
                   onChange={(v) =>
                     onChangeState((p) => ({
                       ...p,
-                      shader: { ...p.shader, glowRange: clamp(v, 0.1, 32) },
+                      shader: { ...p.shader, glowRange: clamp(v, 0.1, unlockParameters ? 999 : 32) },
                     }))
                   }
                 />
@@ -726,11 +1055,12 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={0}
               max={3.5}
               step={0.1}
+              unlockMax={unlockParameters}
               guide="Rim / Fresnel Glow | Boosts bright edge highlights along grazing silhouettes of shields, spheres, and portals."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  shader: { ...p.shader, fresnelPower: clamp(v, 0, 3.5) },
+                  shader: { ...p.shader, fresnelPower: clamp(v, 0, unlockParameters ? 999 : 3.5) },
                 }))
               }
             />
@@ -741,11 +1071,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={-5}
               max={5}
               step={0.1}
+              unlockMax={unlockParameters}
               guide="Pattern Flow Speed | Controls noise scroll rate and direction across beams, flames, and shield energy."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  shader: { ...p.shader, scrollSpeed: clamp(v, -5, 5) },
+                  shader: {
+                    ...p.shader,
+                    scrollSpeed: clamp(v, unlockParameters ? -999 : -5, unlockParameters ? 999 : 5),
+                  },
                 }))
               }
             />
@@ -756,11 +1090,12 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={0}
               max={0.8}
               step={0.02}
+              unlockMax={unlockParameters}
               guide="Alpha Cutout Clip | Discards low-alpha fragments cleanly to carve sharp silhouettes without fuzzy edges."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  shader: { ...p.shader, alphaCutout: clamp(v, 0, 0.8) },
+                  shader: { ...p.shader, alphaCutout: clamp(v, 0, unlockParameters ? 999 : 0.8) },
                 }))
               }
             />
@@ -771,11 +1106,12 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={0}
               max={1.0}
               step={0.02}
+              unlockMax={unlockParameters}
               guide="Cel Dissolve Clip | Erodes stylized fire and opaque smoke puffs with hard cel-shaded noise holes as they dissipate."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  shader: { ...p.shader, dissolveEdge: clamp(v, 0, 1.0) },
+                  shader: { ...p.shader, dissolveEdge: clamp(v, 0, unlockParameters ? 999 : 1.0) },
                 }))
               }
             />
@@ -786,11 +1122,12 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={0}
               max={1.5}
               step={0.05}
+              unlockMax={unlockParameters}
               guide="Surface Distortion | Warps shader UVs and vertex waves for heat-shimmer, lightning, and flame flicker."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  shader: { ...p.shader, distortion: clamp(v, 0, 1.5) },
+                  shader: { ...p.shader, distortion: clamp(v, 0, unlockParameters ? 999 : 1.5) },
                 }))
               }
             />
@@ -801,11 +1138,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={0.5}
               max={3.5}
               step={0.1}
+              unlockMax={unlockParameters}
               guide="Emissive Glow Boost | Multiplies shader luminance for high-energy blooms and HDR glow in Minecraft shaders."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  shader: { ...p.shader, emissiveBoost: clamp(v, 0.5, 3.5) },
+                  shader: {
+                    ...p.shader,
+                    emissiveBoost: clamp(v, 0.5, unlockParameters ? 999 : 3.5),
+                  },
                 }))
               }
             />
@@ -833,11 +1174,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                     min={0.2}
                     max={2.5}
                     step={0.05}
+                    unlockMax={unlockParameters}
                     guide="Bloom Intensity | Controls the strength of the HDR glow halo on bright emissive fragments."
                     onChange={(v) =>
                       onChangeState((p) => ({
                         ...p,
-                        shader: { ...p.shader, bloomStrength: clamp(v, 0.2, 2.5) },
+                        shader: {
+                          ...p.shader,
+                          bloomStrength: clamp(v, 0.2, unlockParameters ? 999 : 2.5),
+                        },
                       }))
                     }
                   />
@@ -897,11 +1242,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               max={180}
               step={1}
               unit="°"
+              unlockMax={unlockParameters}
               guide="Aim Yaw | Horizontal compass rotation around the Y axis in degrees."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  directional: { ...p.directional, yaw: clamp(v, -180, 180) },
+                  directional: {
+                    ...p.directional,
+                    yaw: clamp(v, unlockParameters ? -999 : -180, unlockParameters ? 999 : 180),
+                  },
                 }))
               }
             />
@@ -913,11 +1262,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               max={90}
               step={1}
               unit="°"
+              unlockMax={unlockParameters}
               guide="Aim Pitch | Vertical elevation angle (-90° straight down to +90° straight up)."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  directional: { ...p.directional, pitch: clamp(v, -90, 90) },
+                  directional: {
+                    ...p.directional,
+                    pitch: clamp(v, unlockParameters ? -999 : -90, unlockParameters ? 999 : 90),
+                  },
                 }))
               }
             />
@@ -929,11 +1282,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               max={180}
               step={1}
               unit="°"
+              unlockMax={unlockParameters}
               guide="Roll Tilt | Tilts slashes, cosmic rings, and bending ribbons around their forward axis."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  directional: { ...p.directional, roll: clamp(v, -180, 180) },
+                  directional: {
+                    ...p.directional,
+                    roll: clamp(v, unlockParameters ? -999 : -180, unlockParameters ? 999 : 180),
+                  },
                 }))
               }
             />
@@ -995,11 +1352,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                   max={5.0}
                   step={0.1}
                   unit="b"
+                  unlockMax={unlockParameters}
                   guide="Orbit Radius | Distance in blocks from the center point when Orbit Origin aiming is active."
                   onChange={(v) =>
                     onChangeState((p) => ({
                       ...p,
-                      directional: { ...p.directional, orbitRadius: clamp(v, 0.3, 5.0) },
+                      directional: {
+                        ...p.directional,
+                        orbitRadius: clamp(v, 0.3, unlockParameters ? 999 : 5.0),
+                      },
                     }))
                   }
                 />
@@ -1010,11 +1371,19 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                   min={-10}
                   max={10}
                   step={0.2}
+                  unlockMax={unlockParameters}
                   guide="Orbit Speed | Angular velocity (rad/s) around origin; negative values reverse orbit direction."
                   onChange={(v) =>
                     onChangeState((p) => ({
                       ...p,
-                      directional: { ...p.directional, orbitSpeed: clamp(v, -10, 10) },
+                      directional: {
+                        ...p.directional,
+                        orbitSpeed: clamp(
+                          v,
+                          unlockParameters ? -999 : -10,
+                          unlockParameters ? 999 : 10
+                        ),
+                      },
                     }))
                   }
                 />
@@ -1214,11 +1583,19 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={-20}
               max={10}
               step={0.5}
+              unlockMax={unlockParameters}
               guide="Debris Gravity | Vertical acceleration applied to 3D voxel shards (negative pulls downward, positive floats upward)."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  collision: { ...p.collision, debrisGravity: clamp(v, -20, 10) },
+                  collision: {
+                    ...p.collision,
+                    debrisGravity: clamp(
+                      v,
+                      unlockParameters ? -999 : -20,
+                      unlockParameters ? 999 : 10
+                    ),
+                  },
                 }))
               }
             />
@@ -1229,11 +1606,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={0}
               max={1}
               step={0.05}
+              unlockMax={unlockParameters}
               guide="Debris Bounce | Fraction of downward speed kept when 3D voxel shards bounce off the floor."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  collision: { ...p.collision, debrisBounce: clamp(v, 0, 1) },
+                  collision: {
+                    ...p.collision,
+                    debrisBounce: clamp(v, 0, unlockParameters ? 999 : 1),
+                  },
                 }))
               }
             />
@@ -1244,11 +1625,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
               min={0}
               max={5}
               step={0.1}
+              unlockMax={unlockParameters}
               guide="Debris Air Drag | Air friction slowing 3D voxel shards after ejection."
               onChange={(v) =>
                 onChangeState((p) => ({
                   ...p,
-                  collision: { ...p.collision, debrisDrag: clamp(v, 0, 5) },
+                  collision: {
+                    ...p.collision,
+                    debrisDrag: clamp(v, 0, unlockParameters ? 999 : 5),
+                  },
                 }))
               }
             />
@@ -1258,11 +1643,20 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
         {state.activeTab === 'events' && (
           <section className="space-y-4">
             <div>
-              <h2 className="text-xs font-semibold text-slate-100">VFX Events & Particle Links</h2>
+              <h2 className="text-xs font-semibold text-slate-100">VFX Events & Chained Particles</h2>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                All events start disabled by default. Import custom `.particle.json` stacks or audio SFX on Start, Impact, Peak, or Expire.
+                All events start disabled by default. Import `.particle.json` stacks, `.vfx.json` Blockstorm Particle chains, or audio SFX on Start, Impact, Peak, or Expire.
               </p>
             </div>
+
+            {eventImportError && (
+              <p
+                role="alert"
+                className="text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded px-2.5 py-1.5"
+              >
+                {eventImportError}
+              </p>
+            )}
 
             {(
               [
@@ -1274,6 +1668,18 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
             ).map(({ key, title, accent, guide }) => {
               const evt = state.events[key];
               const isImportedParticle = evt.spawnParticle.sourceType === 'imported' || Boolean(evt.spawnParticle.importedIdentifier);
+              const spawnVfx = evt.spawnVfx ?? {
+                enabled: false,
+                presetName: 'Water Splash' as const,
+                sourceType: 'builtin' as const,
+              };
+              const isImportedVfx = spawnVfx.sourceType === 'imported' || Boolean(spawnVfx.importedIdentifier);
+              const hasNestedVfxChain = Boolean(
+                spawnVfx.importedConfig &&
+                  (['atStart', 'atImpact', 'atPeak', 'atEnd'] as const).some(
+                    (ck) => spawnVfx.importedConfig?.events?.[ck]?.spawnVfx?.enabled
+                  )
+              );
 
               return (
                 <div
@@ -1505,6 +1911,131 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
                     )}
                   </div>
 
+                  {/* Spawn Blockstorm Particle (.vfx.json) + Import */}
+                  <div className="space-y-1.5 pt-1 border-t border-white/5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={spawnVfx.enabled}
+                          onChange={(e) =>
+                            onChangeState((p) => ({
+                              ...p,
+                              events: {
+                                ...p.events,
+                                [key]: {
+                                  ...p.events[key],
+                                  spawnVfx: {
+                                    ...spawnVfx,
+                                    enabled: e.target.checked,
+                                  },
+                                },
+                              },
+                            }))
+                          }
+                          className="accent-violet-400"
+                        />
+                        <span>Spawn Blockstorm Particle</span>
+                      </label>
+                      <button
+                        type="button"
+                        aria-label={`${title} import Blockstorm particle`}
+                        onClick={() => triggerEventImport(key, 'vfx')}
+                        className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-cyan-300 cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3" aria-hidden="true" />
+                        <span>Import</span>
+                      </button>
+                    </div>
+
+                    {spawnVfx.enabled && (
+                      <div className="flex items-center justify-between pl-5 gap-2">
+                        {isImportedVfx ? (
+                          <>
+                            <span
+                              className="text-[11px] font-mono text-cyan-300 truncate"
+                              title={spawnVfx.importedIdentifier || spawnVfx.presetName}
+                            >
+                              JSON: {spawnVfx.importedIdentifier || spawnVfx.presetName}
+                              {hasNestedVfxChain ? ' (+Chain)' : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChangeState((p) => ({
+                                  ...p,
+                                  events: {
+                                    ...p.events,
+                                    [key]: {
+                                      ...p.events[key],
+                                      spawnVfx: {
+                                        enabled: true,
+                                        presetName: 'Water Splash',
+                                        sourceType: 'builtin',
+                                      },
+                                    },
+                                  },
+                                }))
+                              }
+                              className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                            >
+                              Use Preset
+                            </button>
+                          </>
+                        ) : (
+                          <select
+                            aria-label={`${title} Blockstorm particle`}
+                            value={spawnVfx.importedIdentifier || spawnVfx.presetName}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const libVfx = vfxLibrary[val];
+                              onChangeState((p) => ({
+                                ...p,
+                                events: {
+                                  ...p.events,
+                                  [key]: {
+                                    ...p.events[key],
+                                    spawnVfx: libVfx
+                                      ? {
+                                          enabled: true,
+                                          presetName: libVfx.preset,
+                                          sourceType: 'imported',
+                                          importedIdentifier: libVfx.identifier,
+                                          importedConfig: libVfx,
+                                        }
+                                      : {
+                                          enabled: true,
+                                          presetName: val as VfxProjectState['preset'],
+                                          sourceType: 'builtin',
+                                        },
+                                  },
+                                },
+                              }));
+                            }}
+                            className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
+                          >
+                            {importedVfxIds.length > 0 && (
+                              <optgroup label="Imported / Saved Blockstorm Particles">
+                                {importedVfxIds.map((id) => (
+                                  <option key={id} value={id}>
+                                    {id}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            <optgroup label="Blockstorm VFX Presets">
+                              {VFX_PRESETS.map((vp) => (
+                                <option key={vp} value={vp}>
+                                  {vp}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   {key === 'atPeak' && (
                     <div className="pt-1 space-y-2 border-t border-white/5">
                       <SliderRow
@@ -1567,4 +2098,4 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = ({
       </div>
     </aside>
   );
-};
+});

@@ -27,14 +27,39 @@ import {
 import { FLOW_PRESETS } from '../types/particle';
 import { BUILTIN_FLIPBOOK_TEXTURES, BUILTIN_STATIC_TEXTURES } from '../types/builtinTextures';
 
-test('all 41 flow presets are defined and apply cleanly', () => {
-  assert.equal(FLOW_PRESETS.length, 41);
+test('all 43 flow presets are defined and apply cleanly', () => {
+  assert.equal(FLOW_PRESETS.length, 43);
   let state = createInitialProjectState();
   for (const preset of FLOW_PRESETS) {
     assert.ok(PRESET_DEFINITIONS[preset], `Missing preset ${preset}`);
     state = applyPreset(state, preset);
     assert.equal(state.flowPreset, preset);
   }
+});
+
+test('Fire Columns spawns 5 upward columns and Suckle pulls particles inward to core', () => {
+  const fcState = applyPreset(createInitialProjectState(), 'Fire Columns');
+  assert.equal(fcState.motionPattern, 'fire_columns');
+  const fcEngine = new ParticleSimulationEngine();
+  fcEngine.step(0.5, fcState, {});
+  assert.ok(fcEngine.particles.length > 0, 'Fire Columns should spawn particles');
+  assert.ok(fcEngine.particles.every((p) => p.vy > 0), 'Fire Columns particles should rise upward');
+
+  const suckState = applyPreset(createInitialProjectState(), 'Suckle');
+  assert.equal(suckState.motionPattern, 'suckle');
+  const suckEngine = new ParticleSimulationEngine();
+  suckEngine.step(0.05, suckState, {});
+  assert.ok(suckEngine.particles.length > 0, 'Suckle should spawn perimeter particles');
+  const initialAvgR =
+    suckEngine.particles.reduce((acc, p) => acc + Math.hypot(p.x, p.y, p.z), 0) /
+    suckEngine.particles.length;
+  for (let s = 0; s < 10; s++) {
+    suckEngine.step(0.03, { ...suckState, emission: { ...suckState.emission, particleAmount: suckEngine.particles.length } }, {});
+  }
+  const afterAvgR =
+    suckEngine.particles.reduce((acc, p) => acc + Math.hypot(p.x, p.y, p.z), 0) /
+    Math.max(1, suckEngine.particles.length);
+  assert.ok(afterAvgR < initialAvgR, `Suckle should draw particles inward (${afterAvgR} < ${initialAvgR})`);
 });
 
 test('Dynamic Absolute (26 Directions) and Dynamic Cardinal (12 Directions) sets are complete', () => {

@@ -1,7 +1,37 @@
-import { VfxProjectState } from '../types/vfx';
+import { VfxEventTrigger, VfxProjectState } from '../types/vfx';
 import { roundTo } from './stateRules';
 
-export function generateVfxJson(state: VfxProjectState): Record<string, unknown> {
+const MAX_EXPORT_CHAIN_DEPTH = 4;
+
+function serializeVfxEvent(
+  evt: VfxEventTrigger,
+  depth: number,
+  extra?: Record<string, unknown>
+): Record<string, unknown> {
+  const vfxTarget = evt.spawnVfx;
+  const vfxId = vfxTarget?.enabled
+    ? vfxTarget.importedIdentifier || vfxTarget.presetName
+    : null;
+  const vfxDefinition =
+    vfxTarget?.enabled && vfxTarget.importedConfig && depth < MAX_EXPORT_CHAIN_DEPTH
+      ? generateVfxJson(vfxTarget.importedConfig, depth + 1)
+      : undefined;
+
+  return {
+    ...(extra || {}),
+    sfx: evt.playSfx.enabled ? evt.playSfx.presetId : null,
+    particle: evt.spawnParticle.enabled
+      ? evt.spawnParticle.importedIdentifier || evt.spawnParticle.presetName
+      : null,
+    vfx: vfxId,
+    ...(vfxDefinition ? { vfx_definition: vfxDefinition } : {}),
+  };
+}
+
+export function generateVfxJson(
+  state: VfxProjectState,
+  depth = 0
+): Record<string, unknown> {
   return {
     format_version: '1.0.0',
     blockstorm_vfx: {
@@ -14,11 +44,19 @@ export function generateVfxJson(state: VfxProjectState): Record<string, unknown>
         length: roundTo(state.shape.length, 3),
         thickness: roundTo(state.shape.thickness, 3),
         duration: roundTo(state.shape.duration, 2),
+        play_count: Math.max(1, Math.min(999, Math.round(state.shape.playCount ?? 1))),
+        fade_in_time: roundTo(state.shape.fadeInTime, 2),
+        fade_out_time: roundTo(state.shape.fadeOutTime, 2),
+        fade_style: state.shape.fadeStyle,
         animation_speed: roundTo(state.shape.animSpeed, 2),
         swirl: roundTo(state.shape.swirl, 2),
         turbulence: roundTo(state.shape.turbulence, 2),
         debris_count: state.shape.debrisCount,
+        debris_style: state.shape.debrisStyle,
         puff_density: state.shape.puffDensity,
+        puff_lifetime: roundTo(state.shape.puffLifetime, 2),
+        is_puff_lifetime_custom: Boolean(state.shape.isPuffLifetimeCustom),
+        puff_style: state.shape.puffStyle,
         billow_amount: roundTo(state.shape.billowAmount, 2),
       },
       shader: {
@@ -70,46 +108,15 @@ export function generateVfxJson(state: VfxProjectState): Record<string, unknown>
         spawn_impact_flare: state.collision.spawnImpactFlare,
       },
       events: {
-        at_start: {
-          sfx: state.events.atStart.playSfx.enabled
-            ? state.events.atStart.playSfx.presetId
-            : null,
-          particle: state.events.atStart.spawnParticle.enabled
-            ? state.events.atStart.spawnParticle.importedIdentifier ||
-              state.events.atStart.spawnParticle.presetName
-            : null,
-        },
-        at_impact: {
-          sfx: state.events.atImpact.playSfx.enabled
-            ? state.events.atImpact.playSfx.presetId
-            : null,
-          particle: state.events.atImpact.spawnParticle.enabled
-            ? state.events.atImpact.spawnParticle.importedIdentifier ||
-              state.events.atImpact.spawnParticle.presetName
-            : null,
-        },
-        at_peak: {
+        at_start: serializeVfxEvent(state.events.atStart, depth),
+        at_impact: serializeVfxEvent(state.events.atImpact, depth),
+        at_peak: serializeVfxEvent(state.events.atPeak, depth, {
           progress: roundTo(state.events.atPeak.peakProgress, 2),
           camera_shake: roundTo(state.events.atPeak.cameraShake, 2),
-          sfx: state.events.atPeak.playSfx.enabled
-            ? state.events.atPeak.playSfx.presetId
-            : null,
-          particle: state.events.atPeak.spawnParticle.enabled
-            ? state.events.atPeak.spawnParticle.importedIdentifier ||
-              state.events.atPeak.spawnParticle.presetName
-            : null,
-        },
-        at_end: {
-          sfx: state.events.atEnd.playSfx.enabled
-            ? state.events.atEnd.playSfx.presetId
-            : null,
-          particle: state.events.atEnd.spawnParticle.enabled
-            ? state.events.atEnd.spawnParticle.importedIdentifier ||
-              state.events.atEnd.spawnParticle.presetName
-            : null,
-        },
+        }),
+        at_end: serializeVfxEvent(state.events.atEnd, depth),
       },
-      'x-blockstorm-vfx-state': state,
+      ...(depth === 0 ? { 'x-blockstorm-vfx-state': state } : {}),
     },
   };
 }

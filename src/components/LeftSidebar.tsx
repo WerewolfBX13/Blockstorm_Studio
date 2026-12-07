@@ -405,7 +405,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Search 42 presets (e.g. beam, explosion)..."
+                  placeholder={`Search ${FLOW_PRESETS.length} presets (e.g. beam, explosion)...`}
                   value={presetSearch}
                   onChange={(e) => setPresetSearch(e.target.value)}
                   className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#121418] border border-white/15 rounded-md text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"

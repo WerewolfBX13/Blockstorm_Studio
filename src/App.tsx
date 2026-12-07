@@ -3,14 +3,19 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { createInitialProjectState } from './engine/presets';
 import { generateSnowstormJson } from './engine/snowstormExport';
 import { renameParticleIdentifier } from './engine/stateRules';
 import { ParticleProjectState } from './types/particle';
-import { EditorMode, VfxProjectState } from './types/vfx';
-import { createInitialVfxState, renameVfxIdentifier } from './engine/vfxPresets';
+import { BlockstormGlobalSettings, EditorMode, VfxProjectState } from './types/vfx';
+import {
+  DEFAULT_GLOBAL_SETTINGS,
+  computeEffectiveShaderSettings,
+  createInitialVfxState,
+  renameVfxIdentifier,
+} from './engine/vfxPresets';
 import { generateVfxJson } from './engine/vfxExport';
 import { TopBar } from './components/TopBar';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -19,6 +24,40 @@ import { Viewport3D } from './components/Viewport3D';
 import { RightSidebar } from './components/RightSidebar';
 import { VfxRightSidebar } from './components/VfxRightSidebar';
 import { ExportModal } from './components/ExportModal';
+import { BlockstormSettingsModal } from './components/BlockstormSettingsModal';
+import { CanvasRecorderHandle, startCanvasWebmRecording } from './utils/canvasRecorder';
+
+const GLOBAL_SETTINGS_STORAGE_KEY = 'blockstorm_global_settings_v1';
+
+function loadInitialGlobalSettings(): BlockstormGlobalSettings {
+  try {
+    const raw = window.localStorage.getItem(GLOBAL_SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GLOBAL_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<BlockstormGlobalSettings>;
+    return {
+      bloomOverride:
+        parsed.bloomOverride === 'force_on' || parsed.bloomOverride === 'force_off'
+          ? parsed.bloomOverride
+          : 'default',
+      noGlowOverride:
+        parsed.noGlowOverride === 'force_on' || parsed.noGlowOverride === 'force_off'
+          ? parsed.noGlowOverride
+          : 'default',
+      glowBoostWeight:
+        typeof parsed.glowBoostWeight === 'number' && Number.isFinite(parsed.glowBoostWeight)
+          ? parsed.glowBoostWeight
+          : 1.0,
+      bloomIntensityWeight:
+        typeof parsed.bloomIntensityWeight === 'number' &&
+        Number.isFinite(parsed.bloomIntensityWeight)
+          ? parsed.bloomIntensityWeight
+          : 1.0,
+      unlockParameters: Boolean(parsed.unlockParameters),
+    };
+  } catch {
+    return { ...DEFAULT_GLOBAL_SETTINGS };
+  }
+}
 
 interface GuideTip {
   title: string;
@@ -46,6 +85,7 @@ export default function App() {
   const [particleLibrary, setParticleLibrary] = useState<
     Record<string, ParticleProjectState>
   >({});
+  const [vfxLibrary, setVfxLibrary] = useState<Record<string, VfxProjectState>>({});
   const [modalState, setModalState] = useState<{
     open: boolean;
     mode: 'json' | 'compatibility';
@@ -55,6 +95,61 @@ export default function App() {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [guideEnabled, setGuideEnabled] = useState(false);
   const [activeGuide, setActiveGuide] = useState<GuideTip | null>(null);
+  const [isRecordingPreview, setIsRecordingPreview] = useState(false);
+  const [recordingProgress, setRecordingProgress] = useState(0);
+  const [recordIncludeJson, setRecordIncludeJson] = useState(true);
+  const [recordCycleMode, setRecordCycleMode] = useState<'cycle' | 'manual'>('cycle');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [globalSettings, setGlobalSettings] = useState<BlockstormGlobalSettings>(() =>
+    loadInitialGlobalSettings()
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(GLOBAL_SETTINGS_STORAGE_KEY, JSON.stringify(globalSettings));
+    } catch {
+      // ignore storage quota / privacy errors
+    }
+  }, [globalSettings]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (modalState.open) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        !settingsOpen &&
+        active &&
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setSettingsOpen((prev) => !prev);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalState.open, settingsOpen]);
+
+  const effectiveVfxState = useMemo<VfxProjectState>(
+    () => ({
+      ...vfxState,
+      shader: computeEffectiveShaderSettings(vfxState.shader, globalSettings),
+    }),
+    [vfxState, globalSettings]
+  );
+
+  const viewportApiRef = useRef<{
+    getCanvas: () => HTMLCanvasElement | null;
+    restartSimulation: () => void;
+  } | null>(null);
+  const recorderRef = useRef<CanvasRecorderHandle | null>(null);
+
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.stop();
+    };
+  }, []);
 
   const showBanner = useCallback((msg: string) => {
     setStatusBanner(msg);
@@ -67,6 +162,25 @@ export default function App() {
       ...prev,
       [cfg.identifier]: cfg,
     }));
+  }, []);
+
+  const registerLibraryVfx = useCallback((cfg: VfxProjectState) => {
+    if (!cfg.identifier) return;
+    setVfxLibrary((prev) => {
+      const next = { ...prev, [cfg.identifier]: cfg };
+      const collect = (node: VfxProjectState, depth: number) => {
+        if (depth >= 4) return;
+        for (const k of ['atStart', 'atImpact', 'atPeak', 'atEnd'] as const) {
+          const child = node.events?.[k]?.spawnVfx?.importedConfig;
+          if (child?.identifier) {
+            next[child.identifier] = child;
+            collect(child, depth + 1);
+          }
+        }
+      };
+      collect(cfg, 0);
+      return next;
+    });
   }, []);
 
   const handleEventTriggered = useCallback((msg: string) => {
@@ -119,14 +233,16 @@ export default function App() {
   const handleImportVfx = useCallback(
     (loaded: VfxProjectState) => {
       setVfxState(loaded);
+      registerLibraryVfx(loaded);
       setRecentVfxEvents([]);
       showBanner(`Loaded ${loaded.identifier}`);
     },
-    [showBanner]
+    [registerLibraryVfx, showBanner]
   );
 
   const handleDownloadJson = useCallback(() => {
     if (editorMode === 'blockstorm_vfx') {
+      registerLibraryVfx(vfxState);
       const jsonObj = generateVfxJson(vfxState);
       const jsonText = JSON.stringify(jsonObj, null, 2);
       const blob = new Blob([jsonText], { type: 'application/json' });
@@ -169,7 +285,7 @@ export default function App() {
     URL.revokeObjectURL(url);
 
     showBanner(`Saved ${filename}`);
-  }, [editorMode, state, vfxState, registerLibraryParticle, showBanner]);
+  }, [editorMode, state, vfxState, registerLibraryParticle, registerLibraryVfx, showBanner]);
 
   const handleResetProject = useCallback(() => {
     if (editorMode === 'blockstorm_vfx') {
@@ -205,6 +321,83 @@ export default function App() {
     setActiveGuide(null);
   }, [guideEnabled]);
 
+  const handleViewportReady = useCallback(
+    (api: { getCanvas: () => HTMLCanvasElement | null; restartSimulation: () => void }) => {
+      viewportApiRef.current = api;
+    },
+    []
+  );
+
+  const handleStopRenderPreview = useCallback(() => {
+    recorderRef.current?.stop();
+  }, []);
+
+  const handleStartRenderPreview = useCallback(() => {
+    if (isRecordingPreview) return;
+    const canvas = viewportApiRef.current?.getCanvas();
+    if (!canvas) {
+      showBanner('3D viewport canvas is not ready yet.');
+      return;
+    }
+
+    viewportApiRef.current?.restartSimulation();
+
+    if (recordIncludeJson) {
+      handleDownloadJson();
+    }
+
+    const durationSec =
+      recordCycleMode === 'manual'
+        ? 0
+        : editorMode === 'blockstorm_vfx'
+          ? Math.max(0.8, vfxState.shape.duration)
+          : Math.min(6, Math.max(1.8, state.emission.particleLifetime + 0.6));
+
+    const filenameBase =
+      editorMode === 'blockstorm_vfx' ? vfxState.identifier : state.identifier;
+
+    setIsRecordingPreview(true);
+    setRecordingProgress(0);
+
+    const handle = startCanvasWebmRecording({
+      canvas,
+      filenameBase,
+      durationSec,
+      fps: 30,
+      onProgress: (p) => setRecordingProgress(p),
+      onComplete: (filename) => {
+        recorderRef.current = null;
+        setIsRecordingPreview(false);
+        setRecordingProgress(0);
+        showBanner(`Saved ${filename}`);
+      },
+      onError: (msg) => {
+        recorderRef.current = null;
+        setIsRecordingPreview(false);
+        setRecordingProgress(0);
+        showBanner(msg);
+      },
+    });
+
+    if (!handle) {
+      setIsRecordingPreview(false);
+      setRecordingProgress(0);
+      return;
+    }
+    recorderRef.current = handle;
+  }, [
+    isRecordingPreview,
+    recordIncludeJson,
+    recordCycleMode,
+    editorMode,
+    vfxState.shape.duration,
+    vfxState.identifier,
+    state.emission.particleLifetime,
+    state.identifier,
+    handleDownloadJson,
+    showBanner,
+  ]);
+
   const isVfx = editorMode === 'blockstorm_vfx';
 
   return (
@@ -229,6 +422,7 @@ export default function App() {
         onOpenCompatibilityModal={() =>
           setModalState({ open: true, mode: 'compatibility' })
         }
+        onOpenSettings={() => setSettingsOpen(true)}
         onResetProject={handleResetProject}
         onSaveJson={handleDownloadJson}
       />
@@ -274,9 +468,12 @@ export default function App() {
           <VfxLeftSidebar
             state={vfxState}
             particleLibrary={particleLibrary}
+            vfxLibrary={vfxLibrary}
             onChangeState={setVfxState}
             onRegisterLibraryParticle={registerLibraryParticle}
+            onRegisterLibraryVfx={registerLibraryVfx}
             recentEvents={recentVfxEvents}
+            unlockParameters={globalSettings.unlockParameters}
           />
         ) : (
           <LeftSidebar
@@ -291,21 +488,32 @@ export default function App() {
         <Viewport3D
           editorMode={editorMode}
           state={state}
-          vfxState={vfxState}
+          vfxState={effectiveVfxState}
           particleLibrary={particleLibrary}
+          vfxLibrary={vfxLibrary}
           onChangeState={setState}
           onChangeVfxState={setVfxState}
           onEventTriggered={handleEventTriggered}
           onVfxEventTriggered={handleVfxEventTriggered}
+          onViewportReady={handleViewportReady}
         />
 
         {isVfx ? (
           <VfxRightSidebar
             state={vfxState}
+            vfxLibrary={vfxLibrary}
             onChangeState={setVfxState}
             onImportVfx={handleImportVfx}
             onSaveVfxJson={handleDownloadJson}
             onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
+            isRecordingPreview={isRecordingPreview}
+            recordingProgress={recordingProgress}
+            recordIncludeJson={recordIncludeJson}
+            recordCycleMode={recordCycleMode}
+            onToggleRecordIncludeJson={setRecordIncludeJson}
+            onChangeRecordCycleMode={setRecordCycleMode}
+            onStartRenderPreview={handleStartRenderPreview}
+            onStopRenderPreview={handleStopRenderPreview}
           />
         ) : (
           <RightSidebar
@@ -315,6 +523,14 @@ export default function App() {
             onImportParticle={handleImportParticle}
             onSaveJson={handleDownloadJson}
             onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
+            isRecordingPreview={isRecordingPreview}
+            recordingProgress={recordingProgress}
+            recordIncludeJson={recordIncludeJson}
+            recordCycleMode={recordCycleMode}
+            onToggleRecordIncludeJson={setRecordIncludeJson}
+            onChangeRecordCycleMode={setRecordCycleMode}
+            onStartRenderPreview={handleStartRenderPreview}
+            onStopRenderPreview={handleStopRenderPreview}
           />
         )}
       </div>
@@ -327,6 +543,13 @@ export default function App() {
         vfxState={vfxState}
         onClose={() => setModalState((prev) => ({ ...prev, open: false }))}
         onDownload={handleDownloadJson}
+      />
+
+      <BlockstormSettingsModal
+        isOpen={settingsOpen}
+        settings={globalSettings}
+        onChange={setGlobalSettings}
+        onClose={() => setSettingsOpen(false)}
       />
     </div>
   );

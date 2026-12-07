@@ -22,6 +22,7 @@ import { BUILTIN_SOUNDS, soundSynth } from '../utils/soundSynth';
 import { MINECRAFT_TARGETS, generateSnowstormJson } from '../engine/snowstormExport';
 import { parseSnowstormJson } from '../engine/snowstormImport';
 import { clamp } from '../engine/stateRules';
+import { RenderPreviewSection } from './RenderPreviewSection';
 
 interface RightSidebarProps {
   state: ParticleProjectState;
@@ -30,6 +31,14 @@ interface RightSidebarProps {
   onImportParticle: (loaded: ParticleProjectState) => void;
   onSaveJson: () => void;
   onOpenJsonModal: () => void;
+  isRecordingPreview: boolean;
+  recordingProgress: number;
+  recordIncludeJson: boolean;
+  recordCycleMode: 'cycle' | 'manual';
+  onToggleRecordIncludeJson: (next: boolean) => void;
+  onChangeRecordCycleMode: (next: 'cycle' | 'manual') => void;
+  onStartRenderPreview: () => void;
+  onStopRenderPreview: () => void;
 }
 
 export const RightSidebar: React.FC<RightSidebarProps> = ({
@@ -39,6 +48,14 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onImportParticle,
   onSaveJson,
   onOpenJsonModal,
+  isRecordingPreview,
+  recordingProgress,
+  recordIncludeJson,
+  recordCycleMode,
+  onToggleRecordIncludeJson,
+  onChangeRecordCycleMode,
+  onStartRenderPreview,
+  onStopRenderPreview,
 }) => {
   const textureInputRef = useRef<HTMLInputElement | null>(null);
   const flipbookInputRef = useRef<HTMLInputElement | null>(null);
@@ -957,6 +974,22 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             </div>
           </div>
         </section>
+
+        <hr className="border-white/10" />
+
+        {/* Render Preview above Minecraft Target Version */}
+        <RenderPreviewSection
+          accentColor="sky"
+          isRecording={isRecordingPreview}
+          progress={recordingProgress}
+          includeJson={recordIncludeJson}
+          cycleMode={recordCycleMode}
+          jsonExtLabel=".particle.json"
+          onToggleIncludeJson={onToggleRecordIncludeJson}
+          onChangeCycleMode={onChangeRecordCycleMode}
+          onStartRecording={onStartRenderPreview}
+          onStopRecording={onStopRenderPreview}
+        />
 
         <hr className="border-white/10" />
 
