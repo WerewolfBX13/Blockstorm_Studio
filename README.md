@@ -1,6 +1,6 @@
 # Blockstorm Studio
 <div align="center">
-<img width="1200" height="475" alt="Banner" src="" />
+<img width="1000" height="450" alt="Banner" src="https://github.com/WerewolfBX13/Blockstorm_Studio/blob/1edfe9ddbaf341f3791c2382ba0b8285c4d1b0de/banner.png" />
 </div>
 
 **Blockstorm Studio is a offline Snowstorm and Blockbench compatible 3D particle creator.** Minecraft Bedrock and Java particle effects using easier, intuitive presets, directional controls, physics, events, textures, and audio without writing crazy Molang math manually.
