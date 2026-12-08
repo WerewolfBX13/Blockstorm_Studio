@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "description": "Offline Snowstorm-compatible 3D particle designer for Blockbench and Minecraft",
+  "author": "Blockstorm Studio",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
