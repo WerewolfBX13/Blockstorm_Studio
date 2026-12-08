@@ -2440,5 +2440,320 @@ export function buildSpeedStreakGeometry(
   return geo;
 }
 
+/**
+ * Builds a sharp 3D faceted ice dart projectile pointing strictly along +Z (tip at +Z, beveled tail at -Z).
+ */
+export function buildIceDartGeometry(
+  length = 1.05,
+  width = 0.19,
+  thickness = 0.14
+): THREE.BufferGeometry {
+  const zTail = -length * 0.34;
+  const zWaist = length * 0.04;
+  const zTip = length * 0.66;
+
+  // Center + hexagon ring at waist + sharp rear point
+  const ringPts: Array<[number, number, number]> = [
+    [width, 0, zWaist],
+    [width * 0.45, thickness, zWaist],
+    [-width * 0.45, thickness, zWaist],
+    [-width, 0, zWaist],
+    [-width * 0.45, -thickness, zWaist],
+    [width * 0.45, -thickness, zWaist],
+  ];
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let vIdx = 0;
+
+  const pushTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number]
+  ) => {
+    positions.push(...a, ...b, ...c);
+    uvs.push(...ua, ...ub, ...uc);
+    indices.push(vIdx, vIdx + 1, vIdx + 2);
+    vIdx += 3;
+  };
+
+  const tip: [number, number, number] = [0, 0, zTip];
+  const tail: [number, number, number] = [0, 0, zTail];
+
+  for (let i = 0; i < 6; i++) {
+    const p0 = ringPts[i];
+    const p1 = ringPts[(i + 1) % 6];
+    const u0 = i / 6;
+    const u1 = (i + 1) / 6;
+    // Front pyramid toward +Z tip
+    pushTri(p0, p1, tip, [u0, 0.38], [u1, 0.38], [(u0 + u1) * 0.5, 1.0]);
+    // Rear facet toward -Z tail
+    pushTri(p1, p0, tail, [u1, 0.38], [u0, 0.38], [(u0 + u1) * 0.5, 0.0]);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a serrated jagged electric flame-bolt plume shell tapering upward for Lighting Bolt (no ground ring).
+ */
+export function buildLightingBoltPlumeGeometry(
+  height = 2.4,
+  baseRadius = 0.56,
+  seed = 13,
+  radialSegs = 28,
+  heightSegs = 14
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= heightSegs; i++) {
+    const v = i / heightSegs;
+    const profile = Math.pow(1.0 - v, 1.18);
+    const jagOffset = Math.sin(v * Math.PI * 3.5 + seed) * 0.14 * Math.sin(v * Math.PI);
+    const zOffset = Math.cos(v * Math.PI * 2.8 + seed * 1.4) * 0.11 * Math.sin(v * Math.PI);
+
+    for (let j = 0; j <= radialSegs; j++) {
+      const u = j / radialSegs;
+      const ang = u * Math.PI * 2;
+      const fin = Math.pow(Math.abs(Math.sin(ang * 3.0 + seed * 0.4 + v * 1.8)), 1.45);
+      const r = Math.max(0.015, baseRadius * profile * (0.58 + 0.65 * fin));
+      const y = v * height * (0.85 + fin * 0.22);
+      positions.push(
+        jagOffset + Math.cos(ang) * r,
+        y,
+        zOffset + Math.sin(ang) * r
+      );
+      uvs.push(u, v);
+    }
+  }
+
+  const stride = radialSegs + 1;
+  for (let i = 0; i < heightSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * stride + j;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds crossed vertical lightning planes with slight jagged kink for Lighting Bolt fragmented bolt & splinters.
+ */
+export function buildLightingBoltShaftGeometry(
+  height = 2.5,
+  halfWidth = 0.28,
+  seed = 29,
+  segs = 16
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let pass = 0; pass < 2; pass++) {
+    const start = positions.length / 3;
+    const rot = pass === 0 ? 0 : Math.PI * 0.5;
+    const cx = Math.cos(rot);
+    const sx = Math.sin(rot);
+    for (let i = 0; i <= segs; i++) {
+      const v = i / segs;
+      const y = v * height;
+      const kink = Math.sin(v * 14.0 + seed) * 0.08 * Math.sin(v * Math.PI);
+      const w = halfWidth * (1.0 - v * 0.45);
+      positions.push(kink - cx * w, y, -sx * w);
+      positions.push(kink + cx * w, y, sx * w);
+      uvs.push(0, v, 1, v);
+      if (i < segs) {
+        const a = start + i * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds an S-curved tapered vertical cyclone funnel column for Tornado Pole and Frozen Tornado.
+ */
+export function buildTornadoPoleCoreGeometry(
+  height = 1.0,
+  baseRadius = 0.34,
+  topRadius = 0.44,
+  radialSegs = 28,
+  heightSegs = 22
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= heightSegs; i++) {
+    const v = i / heightSegs;
+    const y = v * height;
+    const pinch = 1.0 - Math.sin(v * Math.PI) * 0.24;
+    const flareEnds = Math.pow(Math.max(0, v - 0.78) / 0.22, 1.5) * 0.28 + Math.pow(Math.max(0, 0.14 - v) / 0.14, 1.5) * 0.22;
+    const rBase = (baseRadius + (topRadius - baseRadius) * v) * pinch + flareEnds;
+    // S-curve bend in X/Z
+    const sBend = Math.sin(v * Math.PI * 2.0) * 0.13;
+    const cBend = Math.cos(v * Math.PI * 1.65) * 0.09;
+
+    for (let j = 0; j <= radialSegs; j++) {
+      const u = j / radialSegs;
+      const ang = u * Math.PI * 2 + v * 2.2;
+      const rib = 1.0 + Math.sin(ang * 4.0) * 0.08;
+      const r = rBase * rib;
+      positions.push(sBend + Math.cos(ang) * r, y, cBend + Math.sin(ang) * r);
+      uvs.push(u, v);
+    }
+  }
+
+  const stride = radialSegs + 1;
+  for (let i = 0; i < heightSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * stride + j;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a slightly cupped annular energy halo disc for the top & base rings of Tornado Pole and Frozen Tornado.
+ */
+export function buildTornadoPoleHaloDiscGeometry(
+  innerR = 0.22,
+  outerR = 0.96,
+  cupLift = 0.09,
+  radialSegs = 40
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= radialSegs; i++) {
+    const u = i / radialSegs;
+    const ang = u * Math.PI * 2;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    positions.push(c * innerR, 0, s * innerR);
+    positions.push(c * outerR, cupLift, s * outerR);
+    uvs.push(u, 0);
+    uvs.push(u, 1);
+    if (i < radialSegs) {
+      const a = i * 2;
+      indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a jagged ring of 3D sharp triangular spikes angling radially & upward around an open core for Shift Spikes.
+ */
+export function buildShiftSpikesCrownGeometry(
+  innerRadius = 0.52,
+  outerRadius = 1.05,
+  height = 1.15,
+  spikeCount = 12,
+  seed = 7
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let vIdx = 0;
+
+  const hash = (x: number) => {
+    const s = Math.sin(x * 127.1 + seed * 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  const pushTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number]
+  ) => {
+    positions.push(...a, ...b, ...c);
+    uvs.push(...ua, ...ub, ...uc);
+    indices.push(vIdx, vIdx + 1, vIdx + 2);
+    vIdx += 3;
+  };
+
+  for (let i = 0; i < spikeCount; i++) {
+    const ang = (i / spikeCount) * Math.PI * 2 + (hash(i * 3.1) - 0.5) * 0.14;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const tx = -s;
+    const tz = c;
+
+    const hMul = 0.62 + hash(i * 7.3) * 0.68;
+    const rBase = innerRadius + hash(i * 11.7) * 0.18;
+    const wHalf = 0.11 + hash(i * 13.9) * 0.08;
+    const outReach = outerRadius * (0.82 + hash(i * 17.1) * 0.34);
+
+    const bL: [number, number, number] = [c * rBase - tx * wHalf, 0.0, s * rBase - tz * wHalf];
+    const bR: [number, number, number] = [c * rBase + tx * wHalf, 0.0, s * rBase + tz * wHalf];
+    const bBack: [number, number, number] = [c * (rBase + 0.24), 0.0, s * (rBase + 0.24)];
+    const bIn: [number, number, number] = [c * (rBase - 0.12), 0.04, s * (rBase - 0.12)];
+    const tip: [number, number, number] = [c * outReach, height * hMul, s * outReach];
+
+    // 4-sided jagged pyramid faces; uv.y runs 0 (base) -> 1 (razor tip)
+    pushTri(bL, bR, tip, [0.0, 0.0], [1.0, 0.0], [0.5, 1.0]);
+    pushTri(bR, bBack, tip, [0.0, 0.0], [1.0, 0.0], [0.5, 1.0]);
+    pushTri(bBack, bL, tip, [0.0, 0.0], [1.0, 0.0], [0.5, 1.0]);
+    pushTri(bIn, bL, tip, [0.2, 0.0], [0.8, 0.0], [0.5, 1.0]);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+
 
 

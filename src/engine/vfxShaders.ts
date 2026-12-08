@@ -334,6 +334,26 @@ export const VFX_VERTEX_SHADER = `
       float pulse = 1.0 + sin(pos.y * 8.0 - uTime * 7.5 + atan(pos.z, pos.x) * (2.0 + uSwirl * 0.5)) * (0.04 + uTurbulence * 0.07);
       pos.x = pos.x * pulse + sloshX;
       pos.z = pos.z * pulse + sloshZ;
+    } else if (uArchetype == 101.0) {
+      // Geyser & Geyser (Directional): swirl + turbulence surge on column, non-rotating froth on crown
+      if (uSubRole < 0.5) {
+        float hMask = smoothstep(0.05, 0.95, clamp(pos.y, 0.0, 1.0));
+        float swAng = hMask * uSwirl * 0.28 + uTime * uSwirl * 0.14;
+        float cs = cos(swAng);
+        float ss = sin(swAng);
+        pos.xz = vec2(pos.x * cs - pos.z * ss, pos.x * ss + pos.z * cs);
+        float nDisp = vFbm3(pos * (2.6 + uTurbulence * 2.4) + vec3(0.0, -uTime * 3.6, 0.0)) - 0.48;
+        pos.x += sin(pos.y * 6.5 - uTime * (6.2 + abs(uScrollSpeed))) * (0.015 + uTurbulence * 0.065) * hMask;
+        pos.z += cos(pos.y * 5.8 - uTime * 5.4) * (0.015 + uTurbulence * 0.065) * hMask;
+        pos += normal * nDisp * (0.015 + uTurbulence * 0.085) * hMask;
+      } else if (uSubRole < 1.5) {
+        float nDisp = vFbm3(pos * (2.6 + uTurbulence * 2.2) + vec3(0.0, -uTime * 3.2, 0.0)) - 0.48;
+        pos += normal * nDisp * (0.01 + uTurbulence * 0.075);
+      } else {
+        float rimMask = smoothstep(0.08, 0.85, uv.y);
+        float nDisp = vFbm3(pos * (3.0 + uTurbulence * 2.5) + vec3(0.0, -uTime * 3.6, 0.0)) - 0.48;
+        pos += normal * nDisp * (0.01 + uTurbulence * 0.055) * rimMask;
+      }
     }
 
     vec4 worldPosition = modelMatrix * vec4(pos, 1.0);
@@ -379,7 +399,7 @@ export const VFX_FRAGMENT_SHADER = `
     bool isDisc =
       uArchetype == 5.0 || uArchetype == 21.0 || uArchetype == 29.0 ||
       uArchetype == 34.0 || uArchetype == 41.0 || uArchetype == 43.0 ||
-      uArchetype == 50.0;
+      uArchetype == 50.0 || uArchetype == 120.0 || uArchetype == 121.0;
 
     if (isBeamAxis) {
       coordRT = clamp(localPos.z, 0.0, 1.0);
@@ -2078,16 +2098,29 @@ export const VFX_FRAGMENT_SHADER = `
     if (uArchetype == 101.0) {
       archMatched = true;
       vec2 qUv = snapUv(vUv, vec2(2.4, 3.0));
-      float stream = fbm(vec2(qUv.x * 12.0, qUv.y * 7.5 - uTime * 6.8));
-      float foam = smoothstep(0.56, 0.86, stream + qUv.y * 0.28 + fresnel * 0.32);
+      float turbAmt = clamp(uTurbulence, 0.0, 4.0);
+      float swirlTwist = uSwirl * 0.38;
+      float streamU = (uSubRole > 1.5)
+        ? (qUv.x + qUv.y * swirlTwist * 0.08)
+        : (qUv.x + qUv.y * swirlTwist * 0.24 + uTime * (uSwirl * 0.07));
+      float turbWarp = (fbm(vec2(streamU * 5.5, qUv.y * 4.2 - uTime * 3.8)) - 0.5) * (0.06 + turbAmt * 0.26);
+      float stream = fbm(vec2(
+        streamU * (11.0 + turbAmt * 5.0) + turbWarp * 4.0,
+        qUv.y * (7.0 + turbAmt * 2.5) - uTime * (6.4 + abs(uScrollSpeed) * 0.7) + turbWarp * 2.2
+      ));
+      float foam = smoothstep(0.56 - turbAmt * 0.07, 0.86, stream + qUv.y * 0.28 + fresnel * 0.32 + turbAmt * 0.08);
       if (uSubRole > 1.5) {
-        // Geyser top crown mesh dissolves upwards cleanly with frothy breakup
-        float crownNoise = fbm(vec2(qUv.x * 14.0 + 1.7, qUv.y * 9.0 - uTime * 7.4));
-        float dissolveUp = smoothstep(0.42, 0.98, uProgress);
-        float cutUp = smoothstep(dissolveUp * 1.24 - 0.16, dissolveUp * 1.24 + 0.08, qUv.y + (crownNoise - 0.42) * 0.44);
-        float crestWhite = smoothstep(0.42, 0.88, crownNoise + qUv.y * 0.35 + dissolveUp * 0.35);
+        // Geyser top crown remains intact until fade-out event, then dissolves upwards cleanly with frothy breakup
+        float crownNoise = fbm(vec2(
+          streamU * (12.5 + turbAmt * 5.5) + 1.7 + turbWarp * 2.5,
+          qUv.y * (8.5 + turbAmt * 3.0) - uTime * (6.8 + abs(uScrollSpeed) * 0.5)
+        ));
+        float dissolveUp = clamp(1.0 - uFadeOutLevel, 0.0, 1.0);
+        float cutRaw = smoothstep(dissolveUp * 1.24 - 0.16, dissolveUp * 1.24 + 0.08, qUv.y + (crownNoise - 0.42) * 0.44);
+        float cutUp = mix(1.0, cutRaw, smoothstep(0.0, 0.08, dissolveUp));
+        float crestWhite = smoothstep(0.42 - turbAmt * 0.06, 0.88, crownNoise + qUv.y * 0.35 + dissolveUp * 0.35 + turbAmt * 0.08);
         finalCol = mix(uPrimaryColor, uAccentColor, posterize(clamp(0.45 + crestWhite * 0.55, 0.0, 1.0)));
-        alpha = clamp(smoothstep(0.0, 0.12, qUv.y) * smoothstep(1.0, 0.35, qUv.y) * cutUp * (0.58 + foam * 0.38) * (1.0 - smoothstep(0.92, 1.0, uProgress)), 0.0, 0.94);
+        alpha = clamp(smoothstep(0.0, 0.12, qUv.y) * smoothstep(1.0, 0.35, qUv.y) * cutUp * (0.58 + foam * 0.38), 0.0, 0.94);
       } else if (uSubRole > 0.5) {
         finalCol = mix(uPrimaryColor, uAccentColor, posterize(clamp(0.48 + foam * 0.52, 0.0, 1.0)));
         alpha = clamp(smoothstep(0.0, 0.14, qUv.y) * smoothstep(1.0, 0.18, qUv.y) * (0.55 + foam * 0.4), 0.0, 0.9);
@@ -2387,6 +2420,241 @@ export const VFX_FRAGMENT_SHADER = `
       vec3 dirt = mix(uSecondaryColor, uPrimaryColor, posterize(shade));
       finalCol = mix(dirt, uAccentColor, posterize(smoothstep(0.72, 0.98, shade) * 0.55));
       alpha = 1.0;
+    }
+
+    // ------------------------------------------------------------------
+    // 116: DEBRIS ROCK (CRAGGY SLATE BOULDER CLUSTER + FRACTURE CREVICES)
+    // ------------------------------------------------------------------
+    if (uArchetype == 116.0) {
+      archMatched = true;
+      vec2 qUv = snapUv(vUv, vec2(2.0, 2.0));
+      float sunDot = dot(nrm, normalize(vec3(0.45, 0.92, 0.32))) * 0.5 + 0.5;
+      float bevelDot = dot(nrm, normalize(vec3(-0.35, 0.45, 0.8))) * 0.5 + 0.5;
+      float strata = fbm(qUv * 7.5 + vLocalPos.xz * 2.2);
+      float crack = smoothstep(0.68, 0.86, fbm(qUv * 12.0 - vLocalPos.xy * 1.9));
+      float cel = posterize(clamp(sunDot * 0.65 + bevelDot * 0.22 + strata * 0.24 - crack * 0.35, 0.0, 1.0));
+      vec3 stone = mix(uSecondaryColor, uPrimaryColor, cel);
+      vec3 highlight = mix(stone, uAccentColor, posterize(smoothstep(0.76, 0.98, cel) * 0.72));
+      finalCol = mix(highlight, uSecondaryColor * 0.45, crack * 0.65);
+      alpha = 1.0;
+    }
+
+    // ------------------------------------------------------------------
+    // 117: LIGHTING BOLT (ELECTRIC PLUME FLARE -> BROKEN VERTICAL SHAFTS)
+    // ------------------------------------------------------------------
+    if (uArchetype == 117.0) {
+      archMatched = true;
+      vec2 qUv = snapUv(vUv, vec2(3.0, 3.6));
+      if (uSubRole > 1.5) {
+        // Diagonal shattered base splinters flaring outward near origin
+        float span = smoothstep(0.0, 0.14, qUv.y) * smoothstep(1.0, 0.68, qUv.y);
+        float wCore = 1.0 - abs(qUv.x - 0.5) * 2.0;
+        float core = smoothstep(0.15, 0.78, wCore);
+        float lifeFade = smoothstep(0.32, 0.44, uProgress) * (1.0 - smoothstep(0.76, 0.98, uProgress));
+        finalCol = mix(uPrimaryColor, uAccentColor, posterize(clamp(0.42 + core * 0.65, 0.0, 1.0)));
+        alpha = clamp(span * core * lifeFade * 1.15, 0.0, 1.0);
+      } else if (uSubRole > 0.5) {
+        // Phase 2: Fragmented jagged vertical lightning shaft dissolving into mid-air segments
+        float lifeEnv = smoothstep(0.36, 0.46, uProgress) * (1.0 - smoothstep(0.84, 1.0, uProgress));
+        float breakN = noise2(vec2(qUv.y * 8.5 + floor(uTime * 10.0) * 0.37, 2.7));
+        float segCut = smoothstep(0.16, 0.34, qUv.y) * step(mix(0.12, 0.68, smoothstep(0.45, 0.96, uProgress)), breakN);
+        float wEdge = 1.0 - abs(qUv.x - 0.5) * 2.0;
+        float rimMask = smoothstep(0.08, 0.42, wEdge);
+        float whiteSpine = smoothstep(0.54, 0.88, wEdge);
+        vec3 boltCol = mix(uPrimaryColor, uAccentColor, posterize(clamp(whiteSpine * 0.95 + (1.0 - wEdge) * 0.25, 0.0, 1.0)));
+        finalCol = mix(uSecondaryColor, boltCol, posterize(clamp(rimMask, 0.0, 1.0)));
+        alpha = clamp(rimMask * segCut * lifeEnv * smoothstep(1.0, 0.86, qUv.y), 0.0, 1.0);
+      } else {
+        // Phase 1: Chunky spiked violet-white electric flame plume flaring at base
+        float phaseEnv = (1.0 - smoothstep(0.34, 0.46, uProgress));
+        float radialX = abs(qUv.x - 0.5) * 2.0;
+        float jag = fbm(vec2(qUv.x * 5.0, qUv.y * 4.5 - uTime * 7.0));
+        float baseFlare = mix(0.95, 0.24, pow(qUv.y, 0.72));
+        float plumeShape = smoothstep(baseFlare + (jag - 0.5) * 0.34, baseFlare - 0.24, radialX);
+        float innerCore = smoothstep(baseFlare * 0.58, 0.04, radialX) * smoothstep(0.92, 0.12, qUv.y);
+        float spikeEdge = plumeShape * (1.0 - innerCore * 0.5);
+        vec3 col = mix(uSecondaryColor, uPrimaryColor, posterize(clamp(spikeEdge + jag * 0.25, 0.0, 1.0)));
+        finalCol = mix(col, uAccentColor, posterize(clamp(innerCore * 1.15, 0.0, 1.0)));
+        alpha = clamp(plumeShape * smoothstep(0.0, 0.08, qUv.y) * smoothstep(1.0, 0.75, qUv.y) * phaseEnv, 0.0, 1.0);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // 118: TORNADO POLE / FROZEN TORNADO (TWISTED CORE + WIDE HALOS + RIBBONS)
+    // ------------------------------------------------------------------
+    if (uArchetype == 118.0) {
+      archMatched = true;
+      float activeT = step(0.01, abs(uScrollSpeed)) * uTime;
+      vec2 qUv = snapUv(vUv, vec2(2.6, 2.8));
+      if (uSubRole > 1.5) {
+        // Outer dark peeling wind/frost ribbons
+        float ribBand = sin(qUv.x * 6.28318 * 3.0 + qUv.y * 9.0 - activeT * 5.5) * 0.5 + 0.5;
+        float ribNoise = fbm(vec2(qUv.x * 7.0 - activeT * 1.2, qUv.y * 5.0 - activeT * 3.2));
+        float ribMask = smoothstep(0.48, 0.76, ribBand * 0.62 + ribNoise * 0.52);
+        float vEnv = smoothstep(0.0, 0.12, qUv.y) * smoothstep(1.0, 0.86, qUv.y);
+        finalCol = mix(uSecondaryColor * 0.42, uPrimaryColor * 0.65, posterize(ribMask * 0.55));
+        alpha = clamp(ribMask * vEnv * 0.88, 0.0, 0.92);
+      } else if (uSubRole > 0.5) {
+        // Layered top & ground swirling halo discs + outer dark ink ring streaks
+        vec2 c = (qUv - 0.5) * 2.0;
+        float r = length(c);
+        float ang = atan(c.y, c.x);
+        float spin = ang + activeT * 4.4 * dirSign - r * 3.8;
+        float streak = fbm(vec2(spin * 2.4, r * 9.0));
+        float outerDark = smoothstep(0.76, 0.84, r) * (1.0 - smoothstep(0.91, 0.99, r)) * smoothstep(0.32, 0.78, sin(spin * 5.0 + streak * 3.0) * 0.5 + 0.5);
+        float glowRing = smoothstep(0.34, 0.54, r) * (1.0 - smoothstep(0.76, 0.90, r));
+        float rimBright = smoothstep(0.09, 0.015, abs(r - 0.68)) + smoothstep(0.08, 0.015, abs(r - 0.54)) * 0.75;
+        float intensity = clamp(glowRing * (0.45 + streak * 0.65) + rimBright * 0.95, 0.0, 1.0);
+        vec3 haloCol = mix(uSecondaryColor, uPrimaryColor, posterize(intensity));
+        haloCol = mix(haloCol, uAccentColor, posterize(smoothstep(0.55, 0.98, intensity)));
+        finalCol = mix(haloCol, uSecondaryColor * 0.35, outerDark * 0.85);
+        alpha = clamp(max(glowRing * (0.42 + streak * 0.55) + rimBright * 0.75, outerDark * 0.82), 0.0, 0.96);
+      } else {
+        // Twisted S-curved tornado column with diagonal incandescent cyclone bands
+        float spiralU = qUv.x * 6.28318 * 3.0 + qUv.y * 14.0 - activeT * 7.2 * dirSign;
+        float band = sin(spiralU) * 0.5 + 0.5;
+        float turbN = fbm(vec2(qUv.x * 10.0 - activeT * 2.8 * dirSign, qUv.y * 8.0 - activeT * 4.5));
+        float vein = smoothstep(0.32, 0.84, band * 0.62 + turbN * 0.52);
+        float hotCore = smoothstep(0.68, 0.96, vein + fresnel * 0.18);
+        vec3 deep = mix(uSecondaryColor * 0.55, uPrimaryColor, posterize(vein));
+        finalCol = mix(deep, uAccentColor, posterize(hotCore));
+        float capFade = smoothstep(0.0, 0.06, qUv.y) * smoothstep(1.0, 0.94, qUv.y);
+        alpha = clamp(capFade * (0.55 + vein * 0.45), 0.0, 0.96);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // 119: MAGMA SPHERE (CRACKED OBSIDIAN VORONOI CRUST + LAVA FISSURES)
+    // ------------------------------------------------------------------
+    if (uArchetype == 119.0) {
+      archMatched = true;
+      vec3 sp = normalize(vLocalPos + vec3(0.0001)) * 3.35;
+      if (uPixelMode < 1.5) {
+        sp = floor(sp * 10.0) / 10.0;
+      }
+      vec3 cellBase = floor(sp);
+      vec3 cellFrac = fract(sp);
+      float d1 = 8.0;
+      float d2 = 8.0;
+      for (int oz = -1; oz <= 1; oz++) {
+        for (int oy = -1; oy <= 1; oy++) {
+          for (int ox = -1; ox <= 1; ox++) {
+            vec3 off = vec3(float(ox), float(oy), float(oz));
+            vec3 cid = cellBase + off;
+            vec3 rnd = vec3(
+              hash31(cid),
+              hash31(cid + vec3(17.3, 41.9, 9.7)),
+              hash31(cid + vec3(53.1, 11.3, 29.3))
+            );
+            vec3 pt = off + 0.14 + rnd * 0.72 - cellFrac;
+            float dist = length(pt);
+            if (dist < d1) {
+              d2 = d1;
+              d1 = dist;
+            } else if (dist < d2) {
+              d2 = dist;
+            }
+          }
+        }
+      }
+      float seamDist = d2 - d1;
+      float seamWidth = mix(0.11, 0.24, clamp(uTurbulence * 0.35 + 0.25, 0.0, 1.0));
+      float fissure = 1.0 - smoothstep(seamWidth * 0.45, seamWidth, seamDist);
+      float hotCenter = 1.0 - smoothstep(0.015, seamWidth * 0.55, seamDist);
+      float pulse = 0.88 + 0.12 * sin(uTime * 3.2 * max(0.2, abs(uScrollSpeed)) + d1 * 6.0);
+      vec3 obsidian = uSecondaryColor * (0.28 + 0.16 * fresnel);
+      vec3 lava = mix(uPrimaryColor, uAccentColor, posterize(clamp(hotCenter * 1.1 * pulse, 0.0, 1.0)));
+      float lavaMask = clamp(fissure * (0.9 + 0.25 * fresnel), 0.0, 1.0);
+      finalCol = mix(obsidian, lava, posterize(lavaMask));
+      finalCol += uPrimaryColor * fresnel * 0.32;
+      alpha = 1.0;
+    }
+
+    // ------------------------------------------------------------------
+    // 120: MAGMA RING (INSTANT FLAT POLYGONAL MOLTEN CRACK RING + SCORCH RAYS)
+    // ------------------------------------------------------------------
+    if (uArchetype == 120.0) {
+      archMatched = true;
+      vec2 qUv = snapUv(vUv, vec2(2.6, 2.6));
+      vec2 c = (qUv - 0.5) * 2.0;
+      float r = length(c);
+      float ang = atan(c.y, c.x);
+
+      // Broken polygonal outer magma ring (no circular rotation or slow grow-in)
+      float facetPoly = cos(mod(ang + 3.14159 / 7.0, 6.28318 / 7.0) - 3.14159 / 7.0);
+      float polyR = r * facetPoly;
+      float jitter = (fbm(vec2(cos(ang) * 4.5, sin(ang) * 4.5)) - 0.5) * 0.09;
+      float mainRing = smoothstep(0.068, 0.014, abs(polyR - (0.58 + jitter)));
+
+      // Sharp jagged interior magma cross-cracks & glowing center fracture
+      float crackA = smoothstep(0.055, 0.008, abs(c.y * 0.92 + sin(c.x * 9.5) * 0.075)) * (1.0 - smoothstep(0.45, 0.72, r));
+      float crackB = smoothstep(0.052, 0.008, abs(c.x * 0.85 - c.y * 0.52 + cos(c.y * 11.0) * 0.065)) * (1.0 - smoothstep(0.44, 0.70, r));
+      float crossSpokes = smoothstep(0.04, 0.008, abs(sin(ang * 5.0 + fbm(c * 4.2) * 1.4))) * step(0.18, r) * (1.0 - smoothstep(0.62, 0.94, r));
+      float centerGlow = smoothstep(0.32, 0.03, r);
+
+      // Soft dark radial blast scorch rays extending outward
+      float scorchAngle = abs(sin(ang * 14.0 + hash21(vec2(floor(ang * 14.0), 1.0)) * 1.8));
+      float scorchRays = smoothstep(0.28, 0.88, scorchAngle) * smoothstep(0.24, 0.45, r) * (1.0 - smoothstep(0.65, 0.99, r));
+
+      float magmaMask = clamp(mainRing + (crackA + crackB) * 0.95 + crossSpokes * 0.65 + centerGlow * 0.95, 0.0, 1.0);
+      vec3 emberCol = mix(uSecondaryColor, uPrimaryColor, posterize(clamp(magmaMask * 0.9, 0.0, 1.0)));
+      emberCol = mix(emberCol, uAccentColor, posterize(clamp(centerGlow + (crackA + crackB) * 0.55 + mainRing * 0.45, 0.0, 1.0)));
+
+      vec3 scorchCol = uSecondaryColor * 0.18;
+      finalCol = mix(scorchCol, emberCol, smoothstep(0.08, 0.35, magmaMask));
+      alpha = clamp(max(magmaMask, scorchRays * 0.55) * (1.0 - smoothstep(0.92, 1.0, r)), 0.0, 0.98);
+    }
+
+    // ------------------------------------------------------------------
+    // 121: SHIFT RING (VIOLET RADIANT DISC + WHITE SPIKED SHOCK RING)
+    // ------------------------------------------------------------------
+    if (uArchetype == 121.0) {
+      archMatched = true;
+      vec2 qUv = snapUv(vUv, vec2(2.8, 2.8));
+      vec2 c = (qUv - 0.5) * 2.0;
+      float r = length(c);
+      float ang = atan(c.y, c.x);
+
+      // Radial violet energy disc
+      float innerAura = (1.0 - smoothstep(0.12, 0.78, r)) * smoothstep(0.10, 0.24, r);
+      float coreHalo = smoothstep(0.38, 0.14, r) * smoothstep(0.08, 0.20, r);
+
+      // Thin crooked radial white lightning veins spanning inner disc
+      float veinWave = sin(ang * 11.0 + fbm(vec2(r * 9.0, ang * 2.5)) * 4.5 + sin(r * 16.0) * 0.55);
+      float veins = smoothstep(0.92, 0.995, abs(veinWave)) * smoothstep(0.22, 0.36, r) * (1.0 - smoothstep(0.72, 0.84, r));
+
+      // Crisp bright white outer ring at r = 0.77 with outward-pointing sharp spike teeth
+      float ringLine = smoothstep(0.036, 0.008, abs(r - 0.77));
+      float toothWave = 1.0 - abs(fract(ang * (26.0 / 6.28318)) * 2.0 - 1.0);
+      float spikeHeight = 0.06 + 0.10 * hash21(vec2(floor(ang * (26.0 / 6.28318)), 3.1));
+      float spikeBand = step(0.765, r) * (1.0 - smoothstep(0.765, 0.765 + spikeHeight * toothWave, r));
+
+      float outerFade = 1.0 - smoothstep(0.93, 1.0, r);
+      float whiteMask = clamp(ringLine + spikeBand * 0.95 + veins * 0.9 + coreHalo * 0.42, 0.0, 1.0);
+      vec3 violetBase = mix(uSecondaryColor, uPrimaryColor, posterize(clamp(innerAura * 1.15 + coreHalo * 0.4, 0.0, 1.0)));
+      finalCol = mix(violetBase, uAccentColor, posterize(whiteMask));
+      alpha = clamp(max(innerAura * 0.76 + coreHalo * 0.45, whiteMask) * outerFade, 0.0, 1.0);
+    }
+
+    // ------------------------------------------------------------------
+    // 122: SHIFT SPIKES (DARK OBSIDIAN OUTER FANGS + CYAN INNER CROWN)
+    // ------------------------------------------------------------------
+    if (uArchetype == 122.0) {
+      archMatched = true;
+      vec2 qUv = snapUv(vUv, vec2(2.4, 2.6));
+      float h = clamp(qUv.y, 0.0, 1.0);
+      if (uSubRole > 0.5) {
+        // Dark obsidian-violet faceted outer spikes with crisp edge rim highlight
+        float rim = smoothstep(0.35, 0.98, fresnel + h * 0.28);
+        vec3 obsidian = uSecondaryColor * (0.28 + 0.18 * (dot(nrm, normalize(vec3(0.4, 0.85, 0.4))) * 0.5 + 0.5));
+        finalCol = mix(obsidian, uPrimaryColor, posterize(rim * 0.65));
+        alpha = clamp(smoothstep(0.0, 0.06, h) * 0.96, 0.0, 1.0);
+      } else {
+        // Radiant cyan-white serrated inner spikes
+        float core = clamp(0.42 + h * 0.45 + fresnel * 0.35, 0.0, 1.0);
+        finalCol = mix(uPrimaryColor, uAccentColor, posterize(core));
+        alpha = clamp(smoothstep(0.0, 0.08, h) * 0.95, 0.0, 1.0);
+      }
     }
 
     // ------------------------------------------------------------------

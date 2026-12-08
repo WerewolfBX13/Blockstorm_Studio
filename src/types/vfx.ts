@@ -36,7 +36,9 @@ export const VFX_PRESETS = [
   'Concentrated Laser Beam',
   'Consecutive Punches',
   'Crater Nuke',
+  'Cylinder Glow',
   'Debris',
+  'Debris Rock',
   'Directional Trail',
   'Disc Vortex',
   'Disc Vortex (Directional)',
@@ -61,16 +63,20 @@ export const VFX_PRESETS = [
   'Flames (Ground)',
   'Flames Spiral',
   'Fleen',
+  'Frozen Tornado',
   'Gas',
   'Gatling Gun (Laser)',
   'Gatling Gun (Projectile)',
   'Geyser',
-  'Geyser (Multi)',
+  'Geyser (Directional)',
   'Geyser Flames',
+  'Geyser Flames (Directional)',
   'Glass Floor',
   'Ground Smash',
   'Hexagon Shield',
   'Ice Shard',
+  'Ice Shard (Shot)',
+  'Ice Shards (Multi)',
   'Ice Spike (Single)',
   'Ice Spikes (Circle)',
   'Ice Spikes (Directional)',
@@ -81,11 +87,14 @@ export const VFX_PRESETS = [
   'Laser Sweep',
   'Lava Bubbles',
   'Lava Droplet',
+  'Lighting Bolt',
   'Lighting Strike',
   'Lighting Strike (Multi)',
   'Lighting Sword',
   'Liquid Aura',
   'Magic Circle',
+  'Magma Ring',
+  'Magma Sphere',
   'Mega Dash',
   'Meteor',
   'Meteorites',
@@ -95,12 +104,13 @@ export const VFX_PRESETS = [
   'Pulsar Wave',
   'Radiation',
   'Rain (Fireballs)',
-  'Rain (Ice Shard)',
   'Rain (Lava Droplets)',
   'Rain (Water)',
   'Ring',
   'Saber Slash',
+  'Shift Ring',
   'Shift Sphere',
+  'Shift Spikes',
   'Side Dust',
   'Signal Flare',
   'Signal Wave',
@@ -123,10 +133,12 @@ export const VFX_PRESETS = [
   'Thunder Blast',
   'Thunder Dome',
   'Tornado',
+  'Tornado Pole',
   'Toxic Area',
   'Vortex Spiral',
   'Vulcan Eruption',
   'Warp',
+  'Warp Wave',
   'Water Ripple',
   'Water Run (Directional)',
   'Water Sphere',
@@ -134,6 +146,7 @@ export const VFX_PRESETS = [
   'Whirlwind',
   'White Star',
   'Whoosh',
+  'Whoosh (Multi)',
   'Wind Blow',
   'Wind Sphere',
   'Zig-Zag Wave',
@@ -183,7 +196,9 @@ export type VfxArchetype =
   | 'concentrated_laser_beam'
   | 'consecutive_punches'
   | 'crater_nuke'
+  | 'cylinder_glow'
   | 'debris'
+  | 'debris_rock'
   | 'directional_trail'
   | 'disc_vortex'
   | 'disc_vortex_directional'
@@ -208,15 +223,18 @@ export type VfxArchetype =
   | 'flames_ground'
   | 'flames_spiral'
   | 'fleen'
+  | 'frozen_tornado'
   | 'gas'
   | 'gatling_laser'
   | 'gatling_projectile'
   | 'geyser'
   | 'geyser_flames'
+  | 'geyser_flames_directional'
   | 'glass_floor'
   | 'ground_smash'
   | 'hex_shield_sphere'
   | 'ice_shard'
+  | 'ice_shard_shot'
   | 'ice_spike_single'
   | 'ice_spikes_circle'
   | 'ice_spikes_directional'
@@ -227,11 +245,14 @@ export type VfxArchetype =
   | 'laser_sweep'
   | 'lava_bubbles'
   | 'lava_droplet'
+  | 'lighting_bolt'
   | 'lighting_strike'
   | 'lighting_strike_multi'
   | 'lighting_sword'
   | 'liquid_aura'
   | 'magic_circle'
+  | 'magma_ring'
+  | 'magma_sphere'
   | 'mega_dash'
   | 'meteor'
   | 'meteorites'
@@ -247,7 +268,9 @@ export type VfxArchetype =
   | 'rain_water'
   | 'ring'
   | 'saber_slash'
+  | 'shift_ring'
   | 'shift_sphere'
+  | 'shift_spikes'
   | 'side_dust'
   | 'signal_flare'
   | 'signal_wave'
@@ -270,10 +293,12 @@ export type VfxArchetype =
   | 'thunder_blast'
   | 'thunder_dome'
   | 'tornado'
+  | 'tornado_pole'
   | 'toxic_area'
   | 'vortex_spiral'
   | 'vulcan_eruption'
   | 'warp'
+  | 'warp_wave'
   | 'water_ripple'
   | 'water_run_directional'
   | 'water_sphere'
@@ -281,6 +306,7 @@ export type VfxArchetype =
   | 'whirlwind'
   | 'white_star'
   | 'whoosh'
+  | 'whoosh_multi'
   | 'wind_blow'
   | 'wind_sphere'
   | 'zigzag_wave';
@@ -320,6 +346,7 @@ export interface VfxShaderSettings {
 export interface VfxShapeSettings {
   scale: number; // 0.2 - 6.0 blocks
   length: number; // 0.5 - 20.0 blocks
+  height: number; // 0.5 - 20.0 blocks (Geyser & Geyser Directional height)
   thickness: number; // 0.05 - 1.5
   duration: number; // 0.3 - 10.0 sec
   fadeInTime: number; // 0 - 5.0 sec

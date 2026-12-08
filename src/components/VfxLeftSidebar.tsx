@@ -567,7 +567,14 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
               />
               <SliderRow
                 id="vfx-length"
-                label="Length / Height"
+                label={
+                  state.archetype === 'geyser' ||
+                  state.archetype === 'multi_geyser' ||
+                  state.archetype === 'geyser_flames' ||
+                  state.archetype === 'geyser_flames_directional'
+                    ? 'Length'
+                    : 'Length / Height'
+                }
                 value={state.shape.length}
                 min={0.5}
                 max={20.0}
@@ -577,6 +584,23 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
                 guide="Length / Height | Controls how far beams, breath cones, and projectile streams extend, or how tall geysers and tornados rise."
                 onChange={(v) => onChangeState((p) => clampVfxShape(p, 'length', v, unlockParameters))}
               />
+              {(state.archetype === 'geyser' ||
+                state.archetype === 'multi_geyser' ||
+                state.archetype === 'geyser_flames' ||
+                state.archetype === 'geyser_flames_directional') && (
+                <SliderRow
+                  id="vfx-height"
+                  label="Height"
+                  value={state.shape.height ?? state.shape.length}
+                  min={0.5}
+                  max={20.0}
+                  step={0.1}
+                  unit="b"
+                  unlockMax={unlockParameters}
+                  guide="Height | Controls the vertical eruption height of Geyser, Geyser (Directional), Geyser Flames, and Geyser Flames (Directional) spouts in Minecraft blocks."
+                  onChange={(v) => onChangeState((p) => clampVfxShape(p, 'height', v, unlockParameters))}
+                />
+              )}
               <SliderRow
                 id="vfx-thickness"
                 label="Beam / Border Width"

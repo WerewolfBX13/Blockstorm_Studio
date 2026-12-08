@@ -33,6 +33,9 @@ import {
   buildForkedLightningGeometry,
   buildGeyserFlameCurtainGeometry,
   buildGroundRiftFissureGeometry,
+  buildIceDartGeometry,
+  buildLightingBoltPlumeGeometry,
+  buildLightingBoltShaftGeometry,
   buildLightningSwordGeometry,
   buildMegaDashShellGeometry,
   buildMoltenSplashArcGeometry,
@@ -44,6 +47,7 @@ import {
   buildPunchShockShellGeometry,
   buildSaberSweepFanGeometry,
   buildSerratedDiscGeometry,
+  buildShiftSpikesCrownGeometry,
   buildWaterBendingRibbonGeometry,
   buildShatteredFloorGeometry,
   buildShockConeGeometry,
@@ -59,6 +63,8 @@ import {
   buildTeardropDropletGeometry,
   buildThunderBlastBoltsGeometry,
   buildThunderDomeArcsGeometry,
+  buildTornadoPoleCoreGeometry,
+  buildTornadoPoleHaloDiscGeometry,
   buildTwistedTornadoGeometry,
   buildWaterSplashCrownGeometry,
   buildWavyAcidPoolGeometry,
@@ -66,9 +72,13 @@ import {
   buildWindFlameRibbonGeometry,
 } from '../engine/vfxGeometry';
 import {
+  computeBurrowStep,
   computeCirclePerimeterPoint,
   computeDelayedProjectileState,
   computeDirectionalRowPoint,
+  computeDirectionalShardStep,
+  computeDropletColumnFloorY,
+  computeRainDropletStep,
 } from '../engine/vfxEmitters';
 
 const MAX_DEBRIS = 120;
@@ -85,6 +95,7 @@ const ARCHETYPE_SHADER_INDEX: Record<VfxArchetype, number> = {
   earth_columns: 6,
   geyser: 101,
   geyser_flames: 100,
+  geyser_flames_directional: 100,
   multi_geyser: 101,
   laser_beam: 10,
   concentrated_laser_beam: 11,
@@ -209,7 +220,19 @@ const ARCHETYPE_SHADER_INDEX: Record<VfxArchetype, number> = {
   thunder_dome: 109,
   whirlwind: 103,
   whoosh: 111,
+  whoosh_multi: 111,
   wind_blow: 104,
+  ice_shard_shot: 85,
+  debris_rock: 116,
+  lighting_bolt: 117,
+  magma_sphere: 119,
+  tornado_pole: 118,
+  frozen_tornado: 118,
+  magma_ring: 120,
+  warp_wave: 94,
+  cylinder_glow: 94,
+  shift_ring: 121,
+  shift_spikes: 122,
 };
 
 interface DebrisMote {
@@ -263,6 +286,8 @@ const _segDir = new THREE.Vector3();
 const _velDir = new THREE.Vector3();
 const _fwd = new THREE.Vector3(0, 0, 1);
 const _quat = new THREE.Quaternion();
+const _invEffectQuat = new THREE.Quaternion();
+const _localReflDir = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 const _euler = new THREE.Euler();
 const _mat4 = new THREE.Matrix4();
@@ -427,6 +452,7 @@ export class VfxViewportController {
   private hasPrevOrigin = false;
   private acidHazardReactivePulse = 0;
   private iceShardImpacted: boolean[] = Array.from({ length: 12 }, () => false);
+  private rainDropletImpacted: boolean[] = Array.from({ length: 24 }, () => false);
   private meteoriteImpacted: boolean[] = Array.from({ length: 8 }, () => false);
   private lastPanelShieldKey = '';
   private panelShieldMeshes: { panel: THREE.Mesh; topRim: THREE.Mesh; bottomRim: THREE.Mesh; leftRim: THREE.Mesh; rightRim: THREE.Mesh; centerHex: THREE.Mesh } | null = null;
@@ -764,8 +790,11 @@ export class VfxViewportController {
     this.originSpeed = 0;
     this.acidHazardReactivePulse = 0;
     this.iceShardImpacted.fill(false);
+    this.rainDropletImpacted.fill(false);
     if (this.currentArchetype === 'debris') {
       this.initChunkPhysics(14, 2.2, 2.8, 5.2, 0.35);
+    } else if (this.currentArchetype === 'debris_rock') {
+      this.initChunkPhysics(16, 2.35, 2.5, 4.9, 0.28);
     } else if (this.currentArchetype === 'aura_debris') {
       this.initChunkPhysics(14, 1.35, 0.55, 1.45, 0.2);
     } else if (this.currentArchetype === 'earth_mine_cluster') {
@@ -1140,16 +1169,6 @@ export class VfxViewportController {
           { mesh: topCrown, kind: 'geyserCrownDissolveUp', index: 2 },
           { mesh: baseFoam, kind: 'blastRing', index: 3 }
         );
-        for (let i = 0; i < 4; i++) {
-          const arc = new THREE.Mesh(
-            buildMoltenSplashArcGeometry(0.62, Math.PI * 0.56, 0.22, 0.65, 20),
-            this.ringMat
-          );
-          arc.rotation.y = (i / 4) * Math.PI * 2;
-          arc.position.y = 0.68;
-          this.effectGroup.add(arc);
-          this.animatedParts.push({ mesh: arc, kind: 'spinY', index: i });
-        }
         break;
       }
 
@@ -1183,6 +1202,39 @@ export class VfxViewportController {
           { mesh: leftFlank, kind: 'geyserFlamesFlank', index: 0 },
           { mesh: rightFlank, kind: 'geyserFlamesFlank', index: 1 }
         );
+        break;
+      }
+
+      case 'geyser_flames_directional': {
+        // Directional row of 5 erupting Geyser Flames spots advancing along +Z
+        for (let i = 0; i < 5; i++) {
+          const spotGroup = new THREE.Group();
+          const outerCurtain = new THREE.Mesh(
+            buildGeyserFlameCurtainGeometry(0.42, 1.45, 0.28, 10, 28, 10),
+            this.primaryMat
+          );
+          const innerCurtain = new THREE.Mesh(
+            buildGeyserFlameCurtainGeometry(0.24, 1.55, 0.12, 8, 22, 9),
+            this.primaryMat
+          );
+          innerCurtain.rotation.y = 0.45;
+          const leftFlank = new THREE.Mesh(
+            buildFlameTongueGeometry(1.15, 0.52, 0.16, 0.85),
+            this.primaryMat
+          );
+          leftFlank.position.set(-0.28, 0.02, 0);
+          leftFlank.rotation.z = 0.22;
+          const rightFlank = new THREE.Mesh(
+            buildFlameTongueGeometry(1.15, 0.52, 0.16, 0.85),
+            this.primaryMat
+          );
+          rightFlank.position.set(0.28, 0.02, 0);
+          rightFlank.rotation.z = -0.22;
+          spotGroup.add(outerCurtain, innerCurtain, leftFlank, rightFlank);
+          spotGroup.position.set(0, 0, 0.45 + i * 1.2);
+          this.effectGroup.add(spotGroup);
+          this.animatedParts.push({ mesh: spotGroup, kind: 'geyserFlamesRow', index: i });
+        }
         break;
       }
 
@@ -1226,30 +1278,25 @@ export class VfxViewportController {
       }
 
       case 'multi_geyser': {
-        // Uses the full Geyser PSM (base foam + inner jet + outer sheath + upward-dissolving top crown) across 6 spouts
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.18, 28), this.ringMat);
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.y = 0.03;
-        this.effectGroup.add(ring);
-        for (let i = 0; i < 6; i++) {
-          const ang = (i / 6) * Math.PI * 2;
+        // Geyser (Directional): 5 directional water geyser spouts in a forward row (like Fire Columns Directional)
+        for (let i = 0; i < 5; i++) {
           const spoutGroup = new THREE.Group();
           const bFoam = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.065, 6, 18), this.ringMat);
           bFoam.rotation.x = Math.PI / 2;
           bFoam.position.y = 0.04;
-          const iJetGeo = new THREE.CylinderGeometry(0.11, 0.18, 1.0, 14, 6, true);
+          const iJetGeo = new THREE.CylinderGeometry(0.12, 0.2, 1.0, 14, 6, true);
           iJetGeo.translate(0, 0.5, 0);
           const iJet = new THREE.Mesh(iJetGeo, this.primaryMat);
-          const oSheathGeo = new THREE.CylinderGeometry(0.22, 0.15, 0.94, 16, 6, true);
-          oSheathGeo.translate(0, 0.47, 0);
+          const oSheathGeo = new THREE.CylinderGeometry(0.24, 0.16, 0.96, 16, 6, true);
+          oSheathGeo.translate(0, 0.48, 0);
           const oSheath = new THREE.Mesh(oSheathGeo, this.ringMat);
           const tCrown = new THREE.Mesh(
-            buildWaterSplashCrownGeometry(0.22, 0.52, 0.28, 8),
+            buildWaterSplashCrownGeometry(0.24, 0.54, 0.28, 8),
             this.crownRoleMat
           );
-          tCrown.position.y = 0.84;
+          tCrown.position.y = 0.88;
           spoutGroup.add(bFoam, iJet, oSheath, tCrown);
-          spoutGroup.position.set(Math.cos(ang), 0, Math.sin(ang));
+          spoutGroup.position.set(0, 0, 0.45 + i * 0.95);
           this.effectGroup.add(spoutGroup);
           this.animatedParts.push({ mesh: spoutGroup, kind: 'multiGeyser', index: i });
         }
@@ -2685,22 +2732,28 @@ export class VfxViewportController {
         const isLava = archetype === 'rain_lava_droplets';
         const isFire = archetype === 'rain_fireballs';
         const count = isFire ? 6 : (isLava ? 8 : (isIce ? 10 : 18));
+        this.iceShardImpacted.fill(false);
+        this.rainDropletImpacted.fill(false);
         for (let i = 0; i < count; i++) {
           const x = ((i % 4) - 1.5) * 0.72 + Math.sin(i * 2.3) * 0.22;
           const z = (Math.floor(i / 4) % 4 - 1.5) * 0.72 + Math.cos(i * 1.9) * 0.22;
           if (isIce) {
-            const dart = new THREE.Mesh(buildDiamondShardGeometry(1.05, 0.2, 0.11), this.primaryMat);
-            // Straight-down vertical plunge (no wind)
-            dart.rotation.set(Math.PI, 0, 0);
-            dart.position.set(x, 1.4 + (i % 4) * 0.25, z);
+            // Directional 3D faceted ice shards launched forward along +Z
+            const col = (i % 4) - 1.5;
+            const row = Math.floor(i / 4) - 1;
+            const bx = col * 0.56 + Math.sin(i * 2.1) * 0.16;
+            const by = row * 0.42 + Math.cos(i * 1.7) * 0.14;
+            const dart = new THREE.Mesh(buildIceDartGeometry(1.12, 0.22, 0.14), this.primaryMat);
+            dart.userData.baseXY = [bx, by];
+            dart.position.set(bx, by, 0);
             this.effectGroup.add(dart);
             this.animatedParts.push({ mesh: dart, kind: 'rainIceDiagonal', index: i });
           } else if (isFire) {
-            // New Fireball PSM: dual-layer incandescent core sphere (trail provided by billowing fire->smoke puffs)
             const fbGroup = new THREE.Group();
             const inner = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), this.coreMat);
             const outer = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 12), this.primaryMat);
             fbGroup.add(inner, outer);
+            fbGroup.userData.baseXZ = [x, z];
             fbGroup.position.set(x, 1.4 + (i % 4) * 0.25, z);
             this.effectGroup.add(fbGroup);
             this.animatedParts.push({ mesh: fbGroup, kind: 'rainFireball', index: i });
@@ -2710,20 +2763,34 @@ export class VfxViewportController {
             const wake = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.42, 8), this.ringMat);
             wake.position.y = 0.35;
             dropGroup.add(glob, wake);
+            dropGroup.userData.baseXZ = [x, z];
             dropGroup.position.set(x, 1.4 + (i % 4) * 0.25, z);
             this.effectGroup.add(dropGroup);
             this.animatedParts.push({ mesh: dropGroup, kind: 'rainLavaDrop', index: i });
           } else {
-            // Wavy/turbulence-based liquid fireball orbs (no impact splash rings; collision events handle splashes)
             const wbGroup = new THREE.Group();
             const wInner = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), this.ringMat);
             const wOuter = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 2), this.primaryMat);
             wbGroup.add(wInner, wOuter);
+            wbGroup.userData.baseXZ = [x, z];
             wbGroup.position.set(x, 1.4 + (i % 4) * 0.25, z);
             this.effectGroup.add(wbGroup);
             this.animatedParts.push({ mesh: wbGroup, kind: 'rainWaterDrop', index: i });
           }
         }
+        break;
+      }
+
+      case 'ice_shard_shot': {
+        // Single directional 3D ice shard projectile with per-shard raycast collision
+        this.iceShardImpacted.fill(false);
+        const shardGroup = new THREE.Group();
+        const outerShard = new THREE.Mesh(buildIceDartGeometry(1.38, 0.28, 0.18), this.primaryMat);
+        const innerShard = new THREE.Mesh(buildIceDartGeometry(1.06, 0.16, 0.11), this.ringMat);
+        shardGroup.add(outerShard, innerShard);
+        shardGroup.userData.baseXY = [0, 0];
+        this.effectGroup.add(shardGroup);
+        this.animatedParts.push({ mesh: shardGroup, kind: 'iceShardShot', index: 0 });
         break;
       }
 
@@ -3576,6 +3643,163 @@ export class VfxViewportController {
         );
         break;
       }
+
+      case 'warp_wave': {
+        // Warp sweeping halo rings without cylinder
+        const haloOuter = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.05, 8, 40), this.ringMat);
+        haloOuter.rotation.x = Math.PI / 2;
+        const haloInner = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.038, 6, 36), this.ringMat);
+        haloInner.rotation.x = Math.PI / 2;
+        this.effectGroup.add(haloOuter, haloInner);
+        this.animatedParts.push(
+          { mesh: haloOuter, kind: 'warpRingSweep', index: 0 },
+          { mesh: haloInner, kind: 'warpRingSweep', index: 1 }
+        );
+        break;
+      }
+
+      case 'cylinder_glow': {
+        // Warp vertical open glowing cylinder without sweeping rings
+        const curtainGeo = new THREE.CylinderGeometry(0.92, 0.92, 1.0, 32, 6, true);
+        curtainGeo.translate(0, 0.5, 0);
+        const curtain = new THREE.Mesh(curtainGeo, this.primaryMat);
+        this.effectGroup.add(curtain);
+        this.animatedParts.push({ mesh: curtain, kind: 'pulseCore', index: 0 });
+        break;
+      }
+
+      case 'whoosh_multi': {
+        // Dense swarm of in-place horizontal speed-line streaks evoking velocity
+        for (let i = 0; i < 18; i++) {
+          const streak = new THREE.Mesh(
+            buildSpeedStreakGeometry(1.15 + (i % 4) * 0.45, 0.026 + (i % 3) * 0.015, 10),
+            i % 3 === 0 ? this.ringMat : this.primaryMat
+          );
+          this.effectGroup.add(streak);
+          this.animatedParts.push({ mesh: streak, kind: 'whooshMultiStreak', index: i });
+        }
+        break;
+      }
+
+      case 'debris_rock': {
+        // Separated boulder shattering cluster matching debris_rock.png (no energy fins)
+        for (let i = 0; i < 16; i++) {
+          const rock = new THREE.Mesh(
+            buildCraggyRockGeometry(0.20 + (i % 4) * 0.055, 0, 0.36, 101 + i * 13),
+            i % 4 === 0 ? this.darkRoleMat : this.primaryMat
+          );
+          const ang = (i / 16) * Math.PI * 2;
+          const r = i < 4 ? 0.14 : 0.32 + (i % 3) * 0.12;
+          rock.userData.clusterPos = [Math.cos(ang) * r, 0.12 + (i < 4 ? 0.16 : 0), Math.sin(ang) * r];
+          this.effectGroup.add(rock);
+          this.animatedParts.push({ mesh: rock, kind: 'debrisRockChunk', index: i });
+        }
+        this.initChunkPhysics(16, 2.35, 2.5, 4.9, 0.28);
+        break;
+      }
+
+      case 'lighting_bolt': {
+        // Separated PSM matching lighting_bolt.png: electric flame plume -> broken vertical shaft + base diagonal splinters (NO impact ring)
+        const plumeA = new THREE.Mesh(buildLightingBoltPlumeGeometry(2.25, 0.72, 17, 10, 14), this.primaryMat);
+        const plumeB = new THREE.Mesh(buildLightingBoltPlumeGeometry(2.15, 0.68, 41, 10, 14), this.primaryMat);
+        plumeB.rotation.y = Math.PI * 0.5;
+        const shaftA = new THREE.Mesh(buildLightingBoltShaftGeometry(2.75, 0.24, 37, 16), this.ringMat);
+        const shaftB = new THREE.Mesh(buildLightingBoltShaftGeometry(2.65, 0.22, 83, 16), this.ringMat);
+        shaftB.rotation.y = Math.PI * 0.5;
+        this.effectGroup.add(plumeA, plumeB, shaftA, shaftB);
+        this.animatedParts.push(
+          { mesh: plumeA, kind: 'lightingBoltPlume', index: 0 },
+          { mesh: plumeB, kind: 'lightingBoltPlume', index: 1 },
+          { mesh: shaftA, kind: 'lightingBoltShaft', index: 0 },
+          { mesh: shaftB, kind: 'lightingBoltShaft', index: 1 }
+        );
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2 + 0.3;
+          const splinterGeo = new THREE.PlaneGeometry(0.16, 0.88 + (i % 2) * 0.24);
+          splinterGeo.translate(0, 0.44, 0);
+          const splinter = new THREE.Mesh(splinterGeo, this.crownRoleMat);
+          splinter.position.set(Math.cos(ang) * 0.28, 0.04, Math.sin(ang) * 0.28);
+          splinter.rotation.y = -ang;
+          splinter.rotation.z = -0.62 - (i % 3) * 0.14;
+          this.effectGroup.add(splinter);
+          this.animatedParts.push({ mesh: splinter, kind: 'lightingBoltSplinter', index: i });
+        }
+        break;
+      }
+
+      case 'magma_sphere': {
+        // Cracked obsidian Voronoi plates + molten lava seams matching magma_beam.gif sphere (no beam or collision)
+        const magmaGroup = new THREE.Group();
+        const innerCore = new THREE.Mesh(new THREE.SphereGeometry(0.76, 16, 12), this.coreMat);
+        const outerCrust = new THREE.Mesh(new THREE.SphereGeometry(0.95, 32, 24), this.primaryMat);
+        magmaGroup.add(innerCore, outerCrust);
+        this.effectGroup.add(magmaGroup);
+        this.animatedParts.push({ mesh: magmaGroup, kind: 'spinSlow', index: 0 });
+        break;
+      }
+
+      case 'tornado_pole':
+      case 'frozen_tornado': {
+        const isFrozen = archetype === 'frozen_tornado';
+        const partKindCore = isFrozen ? 'frozenTornadoStatic' : 'tornadoPoleCore';
+        const partKindHalo = isFrozen ? 'frozenTornadoStatic' : 'tornadoPoleHalo';
+        const partKindRibbon = isFrozen ? 'frozenTornadoStatic' : 'tornadoPoleRibbon';
+
+        const coreCol = new THREE.Mesh(buildTornadoPoleCoreGeometry(1.0, 0.24, 0.44, 24, 24), this.primaryMat);
+        const topHalo = new THREE.Mesh(buildTornadoPoleHaloDiscGeometry(0.32, 0.98, 0.14, 36), this.ringMat);
+        topHalo.position.y = 0.96;
+        const baseHalo = new THREE.Mesh(buildTornadoPoleHaloDiscGeometry(0.28, 1.06, -0.05, 36), this.ringMat);
+        baseHalo.position.y = 0.04;
+        this.effectGroup.add(coreCol, topHalo, baseHalo);
+        this.animatedParts.push(
+          { mesh: coreCol, kind: partKindCore, index: 0 },
+          { mesh: topHalo, kind: partKindHalo, index: 0 },
+          { mesh: baseHalo, kind: partKindHalo, index: 1 }
+        );
+        for (let i = 0; i < 6; i++) {
+          const t = i / 5;
+          const rib = new THREE.Mesh(
+            buildWindFlameRibbonGeometry(0.36 + t * 0.24, 0.26, 0.12, 0.46 + t * 0.22, 22),
+            this.darkRoleMat
+          );
+          rib.position.y = 0.10 + t * 0.72;
+          rib.rotation.y = (i / 6) * Math.PI * 2;
+          this.effectGroup.add(rib);
+          this.animatedParts.push({ mesh: rib, kind: partKindRibbon, index: i });
+        }
+        break;
+      }
+
+      case 'magma_ring': {
+        // Instant flat broken polygonal magma ground ring + cross cracks (for fade-in/fade-out)
+        const ringPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.8), this.primaryMat);
+        ringPlane.rotation.x = -Math.PI / 2;
+        ringPlane.position.y = 0.03;
+        this.effectGroup.add(ringPlane);
+        break;
+      }
+
+      case 'shift_ring': {
+        // Ground violet radiant disc + white spiked outer shock ring matching shift_ring.webp (no sphere/spikes)
+        const shiftPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 3.0), this.primaryMat);
+        shiftPlane.rotation.x = -Math.PI / 2;
+        shiftPlane.position.y = 0.03;
+        this.effectGroup.add(shiftPlane);
+        this.animatedParts.push({ mesh: shiftPlane, kind: 'shiftRingExpand', index: 0 });
+        break;
+      }
+
+      case 'shift_spikes': {
+        // Twin dark obsidian-violet outer crown + glowing cyan-white inner serrated fangs matching shift_ring.webp
+        const outerCrown = new THREE.Mesh(buildShiftSpikesCrownGeometry(0.54, 1.16, 1.25, 16, 23), this.darkRoleMat);
+        const innerCrown = new THREE.Mesh(buildShiftSpikesCrownGeometry(0.42, 0.86, 0.88, 22, 67), this.primaryMat);
+        this.effectGroup.add(outerCrown, innerCrown);
+        this.animatedParts.push(
+          { mesh: outerCrown, kind: 'shiftSpikesPop', index: 0 },
+          { mesh: innerCrown, kind: 'shiftSpikesPop', index: 1 }
+        );
+        break;
+      }
     }
   }
 
@@ -3724,8 +3948,11 @@ export class VfxViewportController {
           this.endFired = false;
           this.burstSpawned = false;
           this.iceShardImpacted.fill(false);
+          this.rainDropletImpacted.fill(false);
           if (vfx.archetype === 'debris') {
             this.initChunkPhysics(14, 2.2, 2.8, 5.2, 0.35);
+          } else if (vfx.archetype === 'debris_rock') {
+            this.initChunkPhysics(16, 2.35, 2.5, 4.9, 0.28);
           } else if (vfx.archetype === 'aura_debris') {
             this.initChunkPhysics(14, 1.35, 0.55, 1.45, 0.2);
           } else if (vfx.archetype === 'earth_mine_cluster') {
@@ -3851,7 +4078,11 @@ export class VfxViewportController {
       vfx.archetype === 'impact_punch_directional' ||
       vfx.archetype === 'water_run_directional' ||
       vfx.archetype === 'fire_columns_directional' ||
+      vfx.archetype === 'geyser_flames_directional' ||
+      vfx.archetype === 'multi_geyser' ||
       vfx.archetype === 'ice_spikes_directional' ||
+      vfx.archetype === 'rain_ice_shard' ||
+      vfx.archetype === 'ice_shard_shot' ||
       vfx.archetype === 'rain_fireballs' ||
       vfx.archetype === 'fireball' ||
       vfx.archetype === 'slash' ||
@@ -3863,14 +4094,16 @@ export class VfxViewportController {
       vfx.archetype === 'smoke_trail' ||
       vfx.archetype === 'lighting_sword' ||
       vfx.archetype === 'whoosh' ||
+      vfx.archetype === 'whoosh_multi' ||
       vfx.archetype === 'burrow_dust' ||
       vfx.archetype === 'laser_sweep';
     const isColumn =
       vfx.archetype === 'geyser' ||
       vfx.archetype === 'geyser_flames' ||
       vfx.archetype === 'flames_geyser' ||
-      vfx.archetype === 'multi_geyser' ||
       vfx.archetype === 'tornado' ||
+      vfx.archetype === 'tornado_pole' ||
+      vfx.archetype === 'frozen_tornado' ||
       vfx.archetype === 'spiral_tornado' ||
       vfx.archetype === 'vortex_spiral' ||
       vfx.archetype === 'spiral' ||
@@ -3886,10 +4119,14 @@ export class VfxViewportController {
       vfx.archetype === 'burning_tornado' ||
       vfx.archetype === 'fire_column_single' ||
       vfx.archetype === 'ice_spike_single' ||
+      vfx.archetype === 'lighting_bolt' ||
       vfx.archetype === 'straight_nuke' ||
       vfx.archetype === 'teleport' ||
       vfx.archetype === 'thorus_nuke' ||
       vfx.archetype === 'warp' ||
+      vfx.archetype === 'warp_wave' ||
+      vfx.archetype === 'cylinder_glow' ||
+      vfx.archetype === 'shift_spikes' ||
       vfx.archetype === 'whirlwind';
 
     if (isDirectional) {
@@ -3911,6 +4148,7 @@ export class VfxViewportController {
     let occluderCenter: [number, number, number] = [0, -99, 0];
     let occluderHalf: [number, number, number] = [0.5, 0.5, 0.5];
     let hitDistUniform = len;
+    let burrowStepRes: ReturnType<typeof computeBurrowStep> | null = null;
 
     for (const segMesh of this.beamSegmentPool) {
       segMesh.group.visible = false;
@@ -4033,7 +4271,11 @@ export class VfxViewportController {
     } else {
       this.impactGroup.visible = false;
       if (isColumn) {
-        this.effectGroup.scale.set(s, len, s);
+        const colY =
+          vfx.archetype === 'geyser' || vfx.archetype === 'geyser_flames'
+            ? (vfx.shape.height ?? len)
+            : len;
+        this.effectGroup.scale.set(s, colY, s);
       } else if (
         vfx.archetype === 'earth_columns' ||
         vfx.archetype === 'signal_wave' ||
@@ -4090,6 +4332,7 @@ export class VfxViewportController {
       const invS = 1 / Math.max(0.2, s);
       const localLen = len * invS;
       let rayHitLen = len;
+      let burrowHasHit = false;
       const isMeleeSlashMesh =
         vfx.archetype === 'slash' ||
         vfx.archetype === 'claw_slash' ||
@@ -4102,6 +4345,7 @@ export class VfxViewportController {
         vfx.archetype === 'earthquake' ||
         vfx.archetype === 'lighting_sword' ||
         vfx.archetype === 'whoosh' ||
+        vfx.archetype === 'whoosh_multi' ||
         vfx.archetype === 'burrow_dust';
       if (
         vfx.archetype === 'burst' ||
@@ -4119,8 +4363,8 @@ export class VfxViewportController {
           hitDistUniform = rayCheck.occluder.hitDist;
         }
         const projImpact = rayCheck.impacts[0];
+        burrowHasHit = Boolean(projImpact && projImpact.hit);
         if (projImpact && projImpact.hit && isMeleeSlashMesh) {
-          // Hitbox contact for the slash mesh itself (not the tail)
           if (vfx.collision.stopOnCollision || vfx.collision.hitBehavior === 'stop') {
             hitModeUniform = 1;
             occluderCenter = projImpact.point;
@@ -4148,7 +4392,7 @@ export class VfxViewportController {
           const speedMul =
             vfx.archetype === 'impact_punch_directional'
               ? 1.85
-              : vfx.archetype === 'whoosh'
+              : vfx.archetype === 'whoosh' || vfx.archetype === 'whoosh_multi'
                 ? 1.55
                 : 1.2;
           const travelFrac = Math.min(1, progress * speedMul);
@@ -4172,9 +4416,33 @@ export class VfxViewportController {
         }
       }
       const localHitLen = rayHitLen * invS;
+      burrowStepRes =
+        vfx.archetype === 'burrow_dust'
+          ? computeBurrowStep(
+              progress,
+              localLen,
+              localHitLen,
+              burrowHasHit,
+              vfx.collision.stopOnCollision,
+              vfx.collision.hitBehavior
+            )
+          : null;
+      const rainColliders = vfx.collision.collideWith !== 'none' ? getCollidersForState(envState) : null;
+      const rainDefaultFloorWorldY = getGroundSnapY(ox, oy + 0.5, oz, envState) + 0.14;
+      this.effectGroup.updateMatrixWorld();
+      _invEffectQuat.copy(this.effectGroup.quaternion).invert();
 
-      // Advance real per-chunk gravity/bounce/drag physics for Debris, Aura Debris (upwards gravity), & Earth Mine (Cluster)
-      if (isPlaying && (vfx.archetype === 'debris' || vfx.archetype === 'aura_debris' || vfx.archetype === 'earth_mine_cluster') && this.chunkPhysics.length > 0) {
+      // Advance real per-chunk gravity/bounce/drag physics for Debris, Debris Rock, Aura Debris, & Earth Mine (Cluster)
+      const chunkActiveNow = vfx.archetype !== 'debris_rock' || progress >= 0.12;
+      if (
+        isPlaying &&
+        chunkActiveNow &&
+        (vfx.archetype === 'debris' ||
+          vfx.archetype === 'debris_rock' ||
+          vfx.archetype === 'aura_debris' ||
+          vfx.archetype === 'earth_mine_cluster') &&
+        this.chunkPhysics.length > 0
+      ) {
         const grav = vfx.archetype === 'aura_debris'
           ? Math.max(2.2, Math.abs(vfx.collision.debrisGravity) * 0.65)
           : vfx.collision.debrisGravity;
@@ -4258,15 +4526,21 @@ export class VfxViewportController {
           part.mesh.scale.set(1, emerge, 1);
           part.mesh.position.y = 0;
         } else if (part.kind === 'geyserColumn') {
-          const surge = 0.78 + 0.22 * Math.sin(this.elapsed * 7.5 + part.index);
+          const turbSurge = 0.14 + Math.min(0.24, vfx.shape.turbulence * 0.11);
+          const surge = vfx.archetype === 'geyser'
+            ? (1.0 - turbSurge) + turbSurge * Math.sin(this.elapsed * 7.5)
+            : (1.0 - turbSurge) + turbSurge * Math.sin(this.elapsed * 7.5 + part.index);
           part.mesh.scale.set(1, surge, 1);
-          part.mesh.rotation.y = this.elapsed * (part.index === 0 ? 2.5 : -1.8);
+          const swirlSpin = vfx.shape.swirl * 0.65;
+          part.mesh.rotation.y = this.elapsed * ((part.index === 0 ? 1.2 : -0.9) + swirlSpin * (part.index === 0 ? 1 : -0.7));
         } else if (part.kind === 'geyserCrownDissolveUp') {
-          const liftT = Math.min(1, Math.max(0, (progress - 0.38) / 0.62));
-          const smoothLift = liftT * liftT * (3 - 2 * liftT);
-          part.mesh.position.y = 0.86 + smoothLift * 0.36;
-          part.mesh.scale.set(1.0 + smoothLift * 0.28, 1.0 + smoothLift * 0.18, 1.0 + smoothLift * 0.28);
-          part.mesh.rotation.y = this.elapsed * 1.4;
+          const turbSurge = 0.14 + Math.min(0.24, vfx.shape.turbulence * 0.11);
+          const surge = (1.0 - turbSurge) + turbSurge * Math.sin(this.elapsed * 7.5);
+          const fadeDissolve = Math.max(0, 1.0 - fadeParams.outLevel);
+          // Stay flush atop the innerJet/outerSheath cylinder heights (no rotation and no early dissolve)
+          part.mesh.position.y = surge * 0.90;
+          part.mesh.scale.set(1.0 + fadeDissolve * 0.15, 1.0 + fadeDissolve * 0.10, 1.0 + fadeDissolve * 0.15);
+          part.mesh.rotation.y = 0;
         } else if (part.kind === 'waterSplashCrownRise') {
           const pop = Math.min(1.0, progress / 0.22);
           const lift = Math.max(0, (progress - 0.35) / 0.65);
@@ -4305,11 +4579,26 @@ export class VfxViewportController {
             part.mesh.scale.setScalar(1 - ep * 0.6);
           }
         } else if (part.kind === 'multiGeyser') {
-          const phase = (progress * 1.5 - part.index * 0.12 + 1) % 1;
-          const h = Math.max(0.16, Math.sin(phase * Math.PI));
-          part.mesh.scale.set(1, h, 1);
-          part.mesh.position.y = 0;
-          part.mesh.rotation.y = this.elapsed * 2.2 + part.index * 0.8;
+          // 5 directional water geysers advancing sequentially along +Z (matching Fire Columns Directional)
+          const frac = part.index / 4;
+          const posZ = 0.45 + frac * Math.max(1.2, localLen - 0.5);
+          part.mesh.position.set(0, 0, posZ);
+          const localOpen = Math.min(1.0, Math.max(0.0, (progress - frac * 0.32) / 0.22));
+          part.mesh.visible = localOpen > 0.02;
+          if (part.mesh.visible) {
+            const spoutH = (vfx.shape.height ?? 2.2) * invS;
+            const turbPulse = 1.0 + Math.min(0.2, vfx.shape.turbulence * 0.09) * Math.sin(this.elapsed * 7.5 + part.index * 1.1);
+            const heightScale = (0.68 + frac * 0.45) * (0.28 + 0.72 * localOpen) * spoutH * turbPulse;
+            part.mesh.scale.set(1.0, heightScale, 1.0);
+            part.mesh.rotation.y = 0;
+            const iJet = part.mesh.children[1];
+            const oSheath = part.mesh.children[2];
+            const tCrown = part.mesh.children[3];
+            const swirlSpin = vfx.shape.swirl * 0.65;
+            if (iJet) iJet.rotation.y = this.elapsed * (1.2 + swirlSpin) + part.index * 0.6;
+            if (oSheath) oSheath.rotation.y = -this.elapsed * (0.9 + swirlSpin * 0.7) + part.index * 0.4;
+            if (tCrown) tCrown.rotation.y = 0;
+          }
         } else if (part.kind === 'dirTrail') {
           part.mesh.rotation.y = -Math.PI / 2 + Math.sin(progress * Math.PI) * 0.55;
         } else if (part.kind === 'signalPulse') {
@@ -4676,98 +4965,186 @@ export class VfxViewportController {
           const ig = Math.min(1.0, Math.max(0.05, (progress - frac * 0.38) / 0.22));
           part.mesh.visible = ig > 0.02;
           part.mesh.scale.set(1.0, ig, 1.0);
-        } else if (part.kind === 'rainIceDiagonal') {
-          // Straight vertical drop (no lateral wind) -> optional bounce if hitBehavior === 'bounce' else pierce & stick
-          const rp = (progress * 1.9 + part.index * 0.13) % 1.0;
-          const bx = ((part.index % 4) - 1.5) * 0.72 + Math.sin(part.index * 2.3) * 0.22;
-          const bz = (Math.floor(part.index / 4) % 4 - 1.5) * 0.72 + Math.cos(part.index * 1.9) * 0.22;
-          const fallPhase = 0.48;
-          const bounceH = Math.max(0, vfx.collision.debrisBounce) * 1.1;
-          if (rp < fallPhase) {
-            const f = rp / fallPhase;
+        } else if (part.kind === 'rainIceDiagonal' || part.kind === 'iceShardShot') {
+          const isSingle = part.kind === 'iceShardShot';
+          const rp = isSingle
+            ? Math.min(1.0, progress * 1.25)
+            : (progress * 1.55 + part.index * 0.1) % 1.0;
+          const [bx, by] = (part.mesh.userData.baseXY as [number, number]) || [0, 0];
+          _vec.set(bx, by, 0).applyMatrix4(this.effectGroup.matrixWorld);
+          const rayRes = raycastVfxSegments([_vec.x, _vec.y, _vec.z], [ax, ay, az], len, vfx, envState);
+          const imp = rayRes.impacts[0];
+          const hasHit = Boolean(imp && imp.hit);
+          const hitDistLocal = (rayRes.segments[0]?.length ?? len) * invS;
+          const stepRes = computeDirectionalShardStep(
+            rp,
+            Math.max(1.2, localLen),
+            hitDistLocal,
+            hasHit,
+            vfx.collision.stopOnCollision,
+            vfx.collision.hitBehavior,
+            vfx.collision.debrisBounce
+          );
+          if (!stepRes.impacted) {
             this.iceShardImpacted[part.index] = false;
-            part.mesh.position.set(bx, 0.22 + (1 - f) * 2.55, bz);
-            part.mesh.rotation.set(Math.PI, 0, 0);
-            part.mesh.scale.setScalar(1.0);
+            part.mesh.position.set(bx, by, stepRes.dist);
+            part.mesh.rotation.set(0, 0, this.elapsed * 2.8 + part.index);
+            part.mesh.scale.setScalar(stepRes.fadeScale);
           } else {
-            const postT = (rp - fallPhase) / (1.0 - fallPhase);
-            if (bounceH > 0.05 && vfx.collision.hitBehavior === 'bounce') {
-              const hop = Math.abs(Math.sin(postT * Math.PI * 1.5)) * bounceH * (1 - postT * 0.55);
-              part.mesh.position.set(bx, 0.18 + hop, bz);
-              part.mesh.rotation.set(Math.PI + postT * 3.6, 0, 0);
+            if (stepRes.bounced && imp) {
+              const seg1 = rayRes.segments[1];
+              const rxW = seg1?.dir[0] ?? imp.normal[0];
+              const ryW = seg1?.dir[1] ?? imp.normal[1];
+              const rzW = seg1?.dir[2] ?? imp.normal[2];
+              _localReflDir.set(rxW, ryW, rzW).normalize().applyQuaternion(_invEffectQuat);
+              const bounceDist = stepRes.bounceT * Math.max(0.65, vfx.collision.debrisBounce * 1.65);
+              part.mesh.position.set(
+                bx + _localReflDir.x * bounceDist,
+                by + _localReflDir.y * bounceDist,
+                stepRes.dist + _localReflDir.z * bounceDist
+              );
+              part.mesh.rotation.set(stepRes.bounceT * 3.8, part.index, stepRes.bounceT * 2.6);
             } else {
-              part.mesh.position.set(bx, 0.18, bz);
-              part.mesh.rotation.set(Math.PI, 0, 0);
+              part.mesh.position.set(bx, by, stepRes.dist);
+              part.mesh.rotation.set(0, 0, part.index * 0.7);
             }
-            part.mesh.scale.setScalar(postT > 0.72 ? Math.max(0.05, 1.0 - (postT - 0.72) / 0.28) : 1.0);
-            if (!this.iceShardImpacted[part.index] && isPlaying) {
+            part.mesh.scale.setScalar(stepRes.fadeScale);
+            if (!this.iceShardImpacted[part.index] && isPlaying && imp) {
               this.iceShardImpacted[part.index] = true;
-              const hitX = ox + bx * s;
-              const hitY = Math.max(0.08, oy + 0.12);
-              const hitZ = oz + bz * s;
+              const hitX = imp.point[0];
+              const hitY = imp.point[1];
+              const hitZ = imp.point[2];
               const baseIdx = (part.index * 3) % Math.max(1, MAX_DEBRIS);
               for (let k = 0; k < 3; k++) {
                 const dm = this.debris[(baseIdx + k) % MAX_DEBRIS];
                 if (!dm) continue;
                 const a = (k / 3) * Math.PI * 2 + part.index * 0.7 + this.rand() * 0.5;
                 dm.age = 0;
-                dm.life = 0.55 + this.rand() * 0.35;
+                dm.life = 0.5 + this.rand() * 0.35;
                 dm.x = hitX;
                 dm.y = hitY;
                 dm.z = hitZ;
-                dm.vx = Math.cos(a) * (1.2 + this.rand() * 1.5);
-                dm.vy = 1.8 + this.rand() * 2.1;
-                dm.vz = Math.sin(a) * (1.2 + this.rand() * 1.5);
+                dm.vx = Math.cos(a) * (1.2 + this.rand() * 1.4);
+                dm.vy = 1.6 + this.rand() * 1.8;
+                dm.vz = Math.sin(a) * (1.2 + this.rand() * 1.4);
+              }
+              if (this.impactCooldown <= 0) {
+                this.impactCooldown = 0.14;
+                callbacks.onImpact?.(hitX, hitY, hitZ, imp.kind === 'entity' ? 'entity' : 'block', vfx);
               }
             }
           }
         } else if (part.kind === 'rainFireball') {
+          const [bx, bz] = (part.mesh.userData.baseXZ as [number, number]) || [
+            ((part.index % 4) - 1.5) * 0.72,
+            (Math.floor(part.index / 4) % 4 - 1.5) * 0.72,
+          ];
           const rp = (progress * 2.1 + part.index * 0.17) % 1.0;
-          const bx = ((part.index % 4) - 1.5) * 0.72;
-          const bz = (Math.floor(part.index / 4) % 4 - 1.5) * 0.72;
-          const bounceAmp = Math.max(0, vfx.collision.debrisBounce);
-          const hitT = bounceAmp > 0.05 ? 0.62 : 1.0;
-          if (rp < hitT) {
-            const f = rp / hitT;
-            part.mesh.position.set(bx, 0.22 + (1 - f) * 2.1, bz - (1 - f) * 1.65);
-            part.mesh.scale.setScalar(0.8 + f * 0.32);
-          } else {
-            const bt = (rp - hitT) / (1 - hitT);
-            const hop = Math.sin(bt * Math.PI) * 0.95 * bounceAmp;
-            part.mesh.position.set(bx, 0.22 + hop, bz + bt * 0.85);
-            part.mesh.scale.setScalar(Math.max(0.15, (1.12 - bt * 0.7)));
-          }
+          const startLocalY = 2.32 + (part.index % 4) * 0.2;
+          const floorWorldY = rainColliders
+            ? computeDropletColumnFloorY(
+                ox + bx * s,
+                oz + bz * s,
+                oy + startLocalY * s,
+                rainColliders.blocks,
+                rainColliders.entities,
+                vfx.collision.collideWith,
+                rainDefaultFloorWorldY
+              )
+            : rainDefaultFloorWorldY;
+          const floorLocalY = Math.max(0.12, (floorWorldY - oy) * invS + 0.08);
+          const stepRes = computeRainDropletStep(
+            rp,
+            startLocalY,
+            floorLocalY,
+            vfx.collision.stopOnCollision,
+            vfx.collision.hitBehavior,
+            vfx.collision.collideWith,
+            vfx.collision.debrisBounce
+          );
+          const zShift = rp < 0.6 ? -(1 - rp / 0.6) * 1.4 : (stepRes.bouncing ? stepRes.bouncePhase * 0.65 : 0);
+          part.mesh.position.set(bx, stepRes.y, bz + zShift);
+          part.mesh.scale.setScalar(stepRes.bouncing ? Math.max(0.18, 1.05 - stepRes.bouncePhase * 0.6) : stepRes.scaleY * 0.9);
         } else if (part.kind === 'rainLavaDrop') {
+          const [bx, bz] = (part.mesh.userData.baseXZ as [number, number]) || [part.mesh.position.x, part.mesh.position.z];
           const rp = (progress * 2.2 + part.index * 0.14) % 1.0;
-          const bounceAmp = Math.max(0, vfx.collision.debrisBounce);
-          const hitT = bounceAmp > 0.05 ? 0.6 : 1.0;
-          if (rp < hitT) {
-            const f = rp / hitT;
-            part.mesh.position.y = 0.18 + (1 - f) * 2.15;
-            part.mesh.scale.set(1.0 - f * 0.15, 0.9 + f * 0.3, 1.0 - f * 0.15);
-          } else {
-            const bt = (rp - hitT) / (1 - hitT);
-            part.mesh.position.y = 0.18 + Math.sin(bt * Math.PI) * 0.85 * bounceAmp;
-            const sq = bt < 0.2 ? 1.25 : 0.95;
-            part.mesh.scale.set(sq, Math.max(0.35, 1.0 - bt * 0.55), sq);
+          const startLocalY = 2.35 + (part.index % 4) * 0.22;
+          const wx = ox + bx * s;
+          const wz = oz + bz * s;
+          const floorWorldY = rainColliders
+            ? computeDropletColumnFloorY(
+                wx,
+                wz,
+                oy + startLocalY * s,
+                rainColliders.blocks,
+                rainColliders.entities,
+                vfx.collision.collideWith,
+                rainDefaultFloorWorldY
+              )
+            : rainDefaultFloorWorldY;
+          const floorLocalY = Math.max(0.08, (floorWorldY - oy) * invS + 0.06);
+          const stepRes = computeRainDropletStep(
+            rp,
+            startLocalY,
+            floorLocalY,
+            vfx.collision.stopOnCollision,
+            vfx.collision.hitBehavior,
+            vfx.collision.collideWith,
+            vfx.collision.debrisBounce
+          );
+          if (!stepRes.impactedNow) {
+            this.rainDropletImpacted[part.index] = false;
+          } else if (!this.rainDropletImpacted[part.index] && isPlaying) {
+            this.rainDropletImpacted[part.index] = true;
+            if (this.impactCooldown <= 0) {
+              this.impactCooldown = 0.18;
+              callbacks.onImpact?.(wx, floorWorldY, wz, 'block', vfx);
+            }
           }
+          part.mesh.position.set(bx, stepRes.y, bz);
+          part.mesh.scale.set(stepRes.scaleX, stepRes.scaleY, stepRes.scaleX);
         } else if (part.kind === 'rainWaterDrop') {
-          // Wavy/turbulence-based liquid fireball orbs with ground bounce
+          const [bx, bz] = (part.mesh.userData.baseXZ as [number, number]) || [
+            ((part.index % 4) - 1.5) * 0.72 + Math.sin(part.index * 2.3) * 0.22,
+            (Math.floor(part.index / 4) % 4 - 1.5) * 0.72 + Math.cos(part.index * 1.9) * 0.22,
+          ];
           const rp = (progress * 2.4 + part.index * 0.09) % 1.0;
-          const bx = ((part.index % 4) - 1.5) * 0.72 + Math.sin(part.index * 2.3) * 0.22;
-          const bz = (Math.floor(part.index / 4) % 4 - 1.5) * 0.72 + Math.cos(part.index * 1.9) * 0.22;
           const wobble = Math.sin(this.elapsed * 8.0 + part.index * 1.7) * 0.12 * (0.5 + vfx.shape.turbulence);
-          const bounceAmp = Math.max(0, vfx.collision.debrisBounce);
-          const hitT = bounceAmp > 0.05 ? 0.62 : 1.0;
-          if (rp < hitT) {
-            const f = rp / hitT;
-            part.mesh.position.set(bx - f * 0.22 + wobble, 0.18 + (1 - f) * 2.15, bz);
-            part.mesh.scale.set(0.95 + wobble * 0.5, 1.05 - wobble * 0.4, 0.95 + wobble * 0.5);
-          } else {
-            const bt = (rp - hitT) / (1 - hitT);
-            part.mesh.position.set(bx - 0.22 - bt * 0.35, 0.18 + Math.sin(bt * Math.PI) * 0.78 * bounceAmp, bz + bt * 0.22);
-            part.mesh.scale.setScalar(Math.max(0.18, 1.0 - bt * 0.65));
+          const startLocalY = 2.35 + (part.index % 4) * 0.2;
+          const wx = ox + (bx + wobble) * s;
+          const wz = oz + bz * s;
+          const floorWorldY = rainColliders
+            ? computeDropletColumnFloorY(
+                wx,
+                wz,
+                oy + startLocalY * s,
+                rainColliders.blocks,
+                rainColliders.entities,
+                vfx.collision.collideWith,
+                rainDefaultFloorWorldY
+              )
+            : rainDefaultFloorWorldY;
+          const floorLocalY = Math.max(0.08, (floorWorldY - oy) * invS + 0.06);
+          const stepRes = computeRainDropletStep(
+            rp,
+            startLocalY,
+            floorLocalY,
+            vfx.collision.stopOnCollision,
+            vfx.collision.hitBehavior,
+            vfx.collision.collideWith,
+            vfx.collision.debrisBounce
+          );
+          if (!stepRes.impactedNow) {
+            this.rainDropletImpacted[part.index] = false;
+          } else if (!this.rainDropletImpacted[part.index] && isPlaying) {
+            this.rainDropletImpacted[part.index] = true;
+            if (this.impactCooldown <= 0) {
+              this.impactCooldown = 0.18;
+              callbacks.onImpact?.(wx, floorWorldY, wz, 'block', vfx);
+            }
           }
+          part.mesh.position.set(bx + wobble * 0.65, stepRes.y, bz);
+          part.mesh.scale.set(stepRes.scaleX, stepRes.scaleY, stepRes.scaleX);
         } else if (part.kind === 'rainSplashRing') {
           part.mesh.visible = false;
         } else if (part.kind === 'directionalSparkleFan') {
@@ -5011,6 +5388,35 @@ export class VfxViewportController {
           const h = progress < 0.22 ? progress / 0.22 : Math.max(0.15, 1.0 - Math.max(0, progress - 0.65) / 0.35);
           part.mesh.position.x = sign * spread;
           part.mesh.scale.set(0.85, Math.max(0.08, h), 0.85);
+        } else if (part.kind === 'geyserFlamesRow') {
+          const frac = part.index / 4;
+          part.mesh.position.set(0, 0, 0.45 + frac * Math.max(1.2, localLen - 0.5));
+          const localOpen = Math.min(1.0, Math.max(0.0, (progress - frac * 0.32) / 0.22));
+          part.mesh.visible = localOpen > 0.02;
+          if (part.mesh.visible) {
+            const localPhase = Math.max(0, Math.min(1, (progress - frac * 0.32) / Math.max(0.25, 1.0 - frac * 0.32)));
+            const narrow = localPhase > 0.62 ? Math.max(0.32, 1.0 - ((localPhase - 0.62) / 0.38) * 0.68) : 1.0;
+            const spoutH = ((vfx.shape.height ?? 2.2) * invS) / 1.45;
+            const heightGrow = (0.72 + frac * 0.42) * (0.24 + 0.76 * localOpen) * spoutH;
+            part.mesh.scale.set(narrow, heightGrow, narrow);
+            const outer = part.mesh.children[0];
+            const inner = part.mesh.children[1];
+            const left = part.mesh.children[2];
+            const right = part.mesh.children[3];
+            const swirlRate = vfx.shape.swirl * 0.35;
+            if (outer) outer.rotation.y = this.elapsed * (1.4 + swirlRate) + part.index * 0.5;
+            if (inner) inner.rotation.y = -this.elapsed * (2.0 + swirlRate) + part.index * 0.7;
+            const flankSpread = localPhase < 0.35 ? 0.32 : Math.max(0.08, 0.32 * (1 - (localPhase - 0.35) / 0.65));
+            const flankH = Math.max(0.12, localOpen * (1.0 - Math.max(0, localPhase - 0.68) / 0.32));
+            if (left) {
+              left.position.x = -flankSpread;
+              left.scale.set(0.85, flankH, 0.85);
+            }
+            if (right) {
+              right.position.x = flankSpread;
+              right.scale.set(0.85, flankH, 0.85);
+            }
+          }
         } else if (part.kind === 'spatialShardScatter') {
           const ang = part.index * 2.39996;
           const baseR = 0.28 + Math.sqrt((part.index + 0.5) / 18) * 1.85;
@@ -5106,7 +5512,7 @@ export class VfxViewportController {
           part.mesh.rotation.y = -ang + Math.PI * 0.5;
           part.mesh.scale.set(1.0, Math.sin(sp * Math.PI) * 1.2, 1.0);
         } else if (part.kind === 'saberSlashSweep') {
-          part.mesh.rotation.y = -Math.PI * 0.52 + progress * Math.PI * 1.08;
+          part.mesh.rotation.y = Math.PI * 0.52 - progress * Math.PI * 1.08;
           part.mesh.scale.setScalar(0.96 + Math.sin(progress * Math.PI) * 0.14);
         } else if (part.kind === 'lightingSwordAdvance') {
           const travel = Math.min(1.0, progress * 1.2);
@@ -5140,19 +5546,86 @@ export class VfxViewportController {
           part.mesh.position.z = dist;
           const stretch = 0.7 + Math.sin(wp * Math.PI) * 0.9;
           part.mesh.scale.set(1.0, 1.0, stretch);
+        } else if (part.kind === 'whooshMultiStreak') {
+          const wp = (progress * 2.6 + part.index * 0.13) % 1.0;
+          const lx = ((part.index % 6) - 2.5) * 0.36 + Math.sin(part.index * 1.9) * 0.14;
+          const ly = ((Math.floor(part.index / 6) % 3) - 0.8) * 0.42;
+          const dist = Math.min(localHitLen, -0.4 + wp * Math.max(1.6, localLen * 0.75));
+          part.mesh.position.set(lx, ly, dist);
+          part.mesh.scale.set(1.0, 1.0, 0.85 + Math.sin(wp * Math.PI) * 0.95);
         } else if (part.kind === 'pulsarSpiralSpin') {
-          const dir = part.index % 2 === 0 ? 1 : -1;
-          part.mesh.rotation.y = this.elapsed * (part.index < 2 ? 2.6 : 3.4) * dir + part.index * Math.PI * 0.5;
-          const expand = 0.78 + progress * 0.36;
-          part.mesh.scale.setScalar(expand);
+          // Rotate twin opposite spirals together without stretching
+          part.mesh.rotation.y = this.elapsed * (part.index < 2 ? 3.2 : 2.9);
+          part.mesh.scale.setScalar(1.0);
         } else if (part.kind === 'burrowClusterAdvance') {
-          const travel = Math.min(1.0, progress * 1.2);
-          part.mesh.position.set(0, 0, Math.min(localHitLen, travel * Math.max(1.5, localLen)));
+          if (burrowStepRes) {
+            part.mesh.visible = burrowStepRes.moundsVisible;
+            part.mesh.position.set(0, 0, burrowStepRes.headDist);
+          } else {
+            const travel = Math.min(1.0, progress * 1.2);
+            part.mesh.position.set(0, 0, Math.min(localHitLen, travel * Math.max(1.5, localLen)));
+          }
         } else if (part.kind === 'burrowMoundTumble') {
           part.mesh.rotation.x = this.elapsed * (4.5 + (part.index % 3) * 1.2) + part.index;
           part.mesh.rotation.z = Math.sin(this.elapsed * 6.0 + part.index * 1.4) * 0.35;
           const hop = Math.abs(Math.sin(this.elapsed * 7.5 + part.index * 1.1)) * 0.14;
           part.mesh.position.y = 0.1 + hop;
+        } else if (part.kind === 'debrisRockChunk') {
+          const ch = this.chunkPhysics[part.index];
+          const cluster = (part.mesh.userData.clusterPos as [number, number, number]) || [0, 0.15, 0];
+          if (progress < 0.12) {
+            const crackShift = 1.0 + (progress / 0.12) * 0.25;
+            part.mesh.position.set(cluster[0] * crackShift, cluster[1], cluster[2] * crackShift);
+            part.mesh.rotation.set(part.index * 0.4, part.index * 0.8, 0);
+            part.mesh.scale.setScalar(1.0);
+          } else if (ch) {
+            part.mesh.position.set(ch.x, ch.y, ch.z);
+            part.mesh.rotation.set(ch.rx, ch.ry, part.index * 0.45);
+            const lateFade = progress > 0.86 ? Math.max(0.05, 1.0 - (progress - 0.86) / 0.14) : 1.0;
+            part.mesh.scale.setScalar(lateFade);
+          }
+        } else if (part.kind === 'lightingBoltPlume') {
+          const active = progress < 0.46;
+          part.mesh.visible = active;
+          if (active) {
+            const p = progress / 0.46;
+            const flare = p < 0.35 ? 0.55 + (p / 0.35) * 0.65 : Math.max(0.25, 1.2 - (p - 0.35) * 0.85);
+            part.mesh.scale.set(flare, 0.5 + p * 0.65, flare);
+          }
+        } else if (part.kind === 'lightingBoltShaft') {
+          const active = progress >= 0.35;
+          part.mesh.visible = active;
+          if (active) {
+            const snap = Math.floor(this.elapsed * 18.0);
+            part.mesh.rotation.y = part.index * Math.PI * 0.5 + (snap % 3) * 0.22;
+            const p = (progress - 0.35) / 0.65;
+            part.mesh.scale.set(Math.max(0.45, 1.1 - p * 0.45), 1.0, Math.max(0.45, 1.1 - p * 0.45));
+          }
+        } else if (part.kind === 'lightingBoltSplinter') {
+          const active = progress >= 0.36 && progress <= 0.96;
+          part.mesh.visible = active;
+          if (active) {
+            const p = (progress - 0.36) / 0.60;
+            part.mesh.scale.set(1.0, Math.sin(p * Math.PI) * 1.15, 1.0);
+          }
+        } else if (part.kind === 'tornadoPoleCore') {
+          part.mesh.rotation.y = this.elapsed * 3.8;
+        } else if (part.kind === 'tornadoPoleHalo') {
+          part.mesh.rotation.y = this.elapsed * (part.index === 0 ? -4.2 : 3.6);
+          const wobble = 0.96 + Math.sin(this.elapsed * 7.0 + part.index) * 0.05;
+          part.mesh.scale.set(wobble, 1.0, wobble);
+        } else if (part.kind === 'tornadoPoleRibbon') {
+          part.mesh.rotation.y = this.elapsed * (4.2 + (part.index % 3) * 0.9) + (part.index / 6) * Math.PI * 2;
+        } else if (part.kind === 'frozenTornadoStatic') {
+          // Completely static frozen ice tornado (driven cleanly by fade-in/fade-out)
+        } else if (part.kind === 'shiftRingExpand') {
+          const p = Math.min(1.0, progress * 1.15);
+          part.mesh.scale.setScalar(0.86 + Math.sin(p * Math.PI * 0.5) * 0.22);
+        } else if (part.kind === 'shiftSpikesPop') {
+          const pop = Math.min(1.0, progress / 0.16);
+          const settle = progress > 0.82 ? Math.max(0.2, 1.0 - (progress - 0.82) / 0.18) : 1.0;
+          const sc = (0.35 + pop * 0.72) * settle;
+          part.mesh.scale.set(0.82 + pop * 0.22, Math.max(0.12, sc), 0.82 + pop * 0.22);
         }
       }
 
@@ -5356,11 +5829,12 @@ export class VfxViewportController {
     const isRowSpawning =
       vfx.archetype === 'ice_spikes_directional' ||
       vfx.archetype === 'fire_columns_directional' ||
+      vfx.archetype === 'geyser_flames_directional' ||
+      vfx.archetype === 'multi_geyser' ||
       vfx.archetype === 'bullet_row_directional' ||
       vfx.archetype === 'earth_columns';
     const isCircleSpawning =
       vfx.archetype === 'ice_spikes_circle' ||
-      vfx.archetype === 'multi_geyser' ||
       vfx.archetype === 'earth_spikes_circle';
     const showDecal =
       puffTarget > 0 &&
@@ -5477,8 +5951,9 @@ export class VfxViewportController {
         vfx.archetype !== 'ice_spikes_circle' &&
         vfx.archetype !== 'ice_spikes_directional' &&
         meteorMoving;
-      const emitFire = withinPuffWindow && allowFireArchetype;
-      const emitSmoke = withinPuffWindow && allowSmokeArchetype;
+      const burrowEmitAllowed = burrowStepRes ? burrowStepRes.emitAllowed : true;
+      const emitFire = withinPuffWindow && allowFireArchetype && burrowEmitAllowed;
+      const emitSmoke = withinPuffWindow && allowSmokeArchetype && burrowEmitAllowed;
 
       for (let i = 0; i < puffTarget; i++) {
         const fp = this.firePuffs[i];
@@ -5555,7 +6030,13 @@ export class VfxViewportController {
               fp.y = py + (isIce ? 0.24 + this.rand() * 0.35 : 0.18);
               fp.z = pz + (this.rand() - 0.5) * 0.3 * s;
               fp.vx = (this.rand() - 0.5) * 0.7;
-              fp.vy = isIce ? 0.75 + this.rand() * 0.85 : 1.4 + this.rand() * 1.4;
+              const rowHeightBoost =
+                vfx.archetype === 'multi_geyser' || vfx.archetype === 'geyser_flames_directional'
+                  ? Math.max(0.6, (vfx.shape.height ?? 2.2) * 0.45)
+                  : 1;
+              fp.vy = isIce
+                ? 0.75 + this.rand() * 0.85
+                : (1.4 + this.rand() * 1.4) * rowHeightBoost;
               fp.vz = (this.rand() - 0.5) * 0.7;
               fp.baseScale = isIce ? (0.14 + this.rand() * 0.12) * s * 0.55 : (0.28 + this.rand() * 0.36) * s;
               fp.life = 0.48 + this.rand() * 0.35;
@@ -5576,11 +6057,15 @@ export class VfxViewportController {
               fp.heat = isIce ? 1.0 : 0.9;
             } else if (isColumn || vfx.archetype === 'vulcan_eruption') {
               const r = (0.12 + this.rand() * 0.45) * s;
+              const colH =
+                vfx.archetype === 'geyser' || vfx.archetype === 'geyser_flames'
+                  ? (vfx.shape.height ?? len)
+                  : len;
               fp.x = ox + Math.cos(ang) * r;
               fp.y = oy + 0.1;
               fp.z = oz + Math.sin(ang) * r;
               fp.vx = -Math.sin(ang) * vfx.shape.swirl * 0.28 + Math.cos(ang) * 0.55;
-              fp.vy = (1.6 + this.rand() * 2.2) * Math.max(0.7, len * 0.28);
+              fp.vy = (1.6 + this.rand() * 2.2) * Math.max(0.7, colH * 0.28);
               fp.vz = Math.cos(ang) * vfx.shape.swirl * 0.28 + Math.sin(ang) * 0.55;
               fp.baseScale = (0.34 + this.rand() * 0.42) * s;
               fp.life = 0.65 + this.rand() * 0.55;
@@ -5724,9 +6209,10 @@ export class VfxViewportController {
               sp.heat = 0.55;
             } else if (vfx.archetype === 'earthquake' || vfx.archetype === 'burrow_dust') {
               const travel = Math.min(1.0, progress * 1.2);
+              const maxDist = burrowStepRes ? burrowStepRes.headDist * s : travel * Math.max(1.5, len);
               const dist = vfx.archetype === 'earthquake'
                 ? this.rand() * Math.max(0.4, travel * Math.max(1.6, len))
-                : Math.max(0, travel * Math.max(1.5, len) - this.rand() * 0.45 * s);
+                : Math.max(0, maxDist - this.rand() * 0.45 * s);
               const side = (this.rand() - 0.5) * (vfx.archetype === 'earthquake' ? 0.95 : 0.75) * s;
               sp.x = ox + ax * dist + -az * side;
               sp.y = oy + 0.14 + this.rand() * 0.18 * s;
@@ -5785,55 +6271,63 @@ export class VfxViewportController {
         }
 
         if (fp.active && allowFireArchetype) {
-          if (isPlaying) {
-            fp.age += dt * vfx.shape.animSpeed;
-            const damp = Math.exp(-1.35 * dt);
-            fp.vx *= damp;
-            fp.vy = fp.vy * damp + 0.9 * dt;
-            fp.vz *= damp;
-            fp.x += fp.vx * dt;
-            fp.y += fp.vy * dt;
-            fp.z += fp.vz * dt;
-          }
-          if (fp.age >= 0 && fp.age < fp.life) {
-            const ageNorm = Math.min(1, fp.age / fp.life);
-            const popScale = Math.sin(Math.min(1, ageNorm * 2.2) * (Math.PI * 0.5)) * (1.0 + ageNorm * 0.45);
-            _vec.set(fp.x, fp.y, fp.z);
-            _euler.set(fp.rx + ageNorm * 0.8, fp.ry + ageNorm * 1.1, 0);
-            _quat.setFromEuler(_euler);
-            _scale.setScalar(Math.max(0.05, fp.baseScale * popScale));
-            _mat4.compose(_vec, _quat, _scale);
-            this.firePuffMesh.setMatrixAt(activeFireCount, _mat4);
-            this.fireMetaAttr.setXYZW(activeFireCount, ageNorm, fp.seed, fp.heat, 1);
-            activeFireCount++;
+          if (vfx.archetype === 'burrow_dust' && burrowStepRes?.collided && fp.age < 0) {
+            fp.active = false;
+          } else {
+            if (isPlaying) {
+              fp.age += dt * vfx.shape.animSpeed;
+              const damp = Math.exp(-1.35 * dt);
+              fp.vx *= damp;
+              fp.vy = fp.vy * damp + 0.9 * dt;
+              fp.vz *= damp;
+              fp.x += fp.vx * dt;
+              fp.y += fp.vy * dt;
+              fp.z += fp.vz * dt;
+            }
+            if (fp.age >= 0 && fp.age < fp.life) {
+              const ageNorm = Math.min(1, fp.age / fp.life);
+              const popScale = Math.sin(Math.min(1, ageNorm * 2.2) * (Math.PI * 0.5)) * (1.0 + ageNorm * 0.45);
+              _vec.set(fp.x, fp.y, fp.z);
+              _euler.set(fp.rx + ageNorm * 0.8, fp.ry + ageNorm * 1.1, 0);
+              _quat.setFromEuler(_euler);
+              _scale.setScalar(Math.max(0.05, fp.baseScale * popScale));
+              _mat4.compose(_vec, _quat, _scale);
+              this.firePuffMesh.setMatrixAt(activeFireCount, _mat4);
+              this.fireMetaAttr.setXYZW(activeFireCount, ageNorm, fp.seed, fp.heat, 1);
+              activeFireCount++;
+            }
           }
         }
 
         // Smoke layer (keep rendering active puffs even after spawn window closes so trails linger cleanly)
         if (sp.active && allowSmokeArchetype) {
-          if (isPlaying) {
-            sp.age += vfx.archetype === 'smoke_trail' ? dt : dt * vfx.shape.animSpeed;
-            if (sp.age > 0) {
-              const damp = Math.exp(-1.1 * dt);
-              sp.vx *= damp;
-              sp.vy = sp.vy * damp + 0.65 * dt;
-              sp.vz *= damp;
-              sp.x += sp.vx * dt;
-              sp.y += sp.vy * dt;
-              sp.z += sp.vz * dt;
+          if (vfx.archetype === 'burrow_dust' && burrowStepRes?.collided && sp.age < 0) {
+            sp.active = false;
+          } else {
+            if (isPlaying) {
+              sp.age += vfx.archetype === 'smoke_trail' ? dt : dt * vfx.shape.animSpeed;
+              if (sp.age > 0) {
+                const damp = Math.exp(-1.1 * dt);
+                sp.vx *= damp;
+                sp.vy = sp.vy * damp + 0.65 * dt;
+                sp.vz *= damp;
+                sp.x += sp.vx * dt;
+                sp.y += sp.vy * dt;
+                sp.z += sp.vz * dt;
+              }
             }
-          }
-          if (sp.age >= 0 && sp.age < sp.life) {
-            const ageNorm = Math.min(1, sp.age / sp.life);
-            const swell = (0.65 + Math.sin(ageNorm * Math.PI * 0.65) * 0.85) * (1.0 - ageNorm * 0.25);
-            _vec.set(sp.x, sp.y, sp.z);
-            _euler.set(sp.rx + ageNorm * 0.5, sp.ry - ageNorm * 0.7, 0);
-            _quat.setFromEuler(_euler);
-            _scale.setScalar(Math.max(0.08, sp.baseScale * swell));
-            _mat4.compose(_vec, _quat, _scale);
-            this.smokePuffMesh.setMatrixAt(activeSmokeCount, _mat4);
-            this.smokeMetaAttr.setXYZW(activeSmokeCount, ageNorm, sp.seed, sp.heat, 1);
-            activeSmokeCount++;
+            if (sp.age >= 0 && sp.age < sp.life) {
+              const ageNorm = Math.min(1, sp.age / sp.life);
+              const swell = (0.65 + Math.sin(ageNorm * Math.PI * 0.65) * 0.85) * (1.0 - ageNorm * 0.25);
+              _vec.set(sp.x, sp.y, sp.z);
+              _euler.set(sp.rx + ageNorm * 0.5, sp.ry - ageNorm * 0.7, 0);
+              _quat.setFromEuler(_euler);
+              _scale.setScalar(Math.max(0.08, sp.baseScale * swell));
+              _mat4.compose(_vec, _quat, _scale);
+              this.smokePuffMesh.setMatrixAt(activeSmokeCount, _mat4);
+              this.smokeMetaAttr.setXYZW(activeSmokeCount, ageNorm, sp.seed, sp.heat, 1);
+              activeSmokeCount++;
+            }
           }
         }
       }
@@ -5925,10 +6419,11 @@ export class VfxViewportController {
       const drag = vfx.collision.debrisDrag;
       const bounce = vfx.collision.debrisBounce;
 
+      const burrowDebrisAllowed = burrowStepRes ? burrowStepRes.emitAllowed : true;
       for (let i = 0; i < debrisCount; i++) {
         const d = this.debris[i];
         d.age += dt;
-        if (d.age >= d.life || this.lastCycleResetRequested) {
+        if ((d.age >= d.life && burrowDebrisAllowed) || this.lastCycleResetRequested) {
           d.age = 0;
           const ang = d.phase + this.elapsed * 1.7;
           const r = (0.3 + ((i * 13) % 10) * 0.09) * s;
@@ -5962,9 +6457,10 @@ export class VfxViewportController {
             d.vz = az * 2.2;
           } else if (vfx.archetype === 'slash_blow' || vfx.archetype === 'burrow_dust' || vfx.archetype === 'earthquake') {
             const travel = Math.min(1.0, progress * 1.18);
+            const maxD = burrowStepRes ? burrowStepRes.headDist * s : travel * Math.max(1.2, len);
             const dist = vfx.archetype === 'earthquake'
               ? (((i * 23) % 100) / 100) * Math.max(0.5, travel * Math.max(1.5, len))
-              : travel * Math.max(1.2, len);
+              : maxD;
             const side = ((i % 7) - 3) * 0.24 * s;
             d.x = ox + ax * dist - az * side;
             d.y = oy + ay * dist + (vfx.archetype === 'slash_blow' ? (this.rand() - 0.4) * 0.35 * s : 0.14);
@@ -6049,8 +6545,9 @@ export class VfxViewportController {
 
     for (let i = 0; i < debrisCount; i++) {
       const d = this.debris[i];
-      const lifeFade = 1.0 - Math.pow(Math.min(1, d.age / d.life), 2);
-      const sc = d.scale * Math.max(0.05, lifeFade) * Math.min(1.8, Math.max(0.6, s * 0.7));
+      const expired = d.age >= d.life;
+      const lifeFade = expired ? 0 : 1.0 - Math.pow(Math.min(1, d.age / d.life), 2);
+      const sc = expired ? 0 : d.scale * Math.max(0.05, lifeFade) * Math.min(1.8, Math.max(0.6, s * 0.7));
       _vec.set(d.x, d.y, d.z);
       _euler.set(d.rx, d.ry, 0);
       _quat.setFromEuler(_euler);

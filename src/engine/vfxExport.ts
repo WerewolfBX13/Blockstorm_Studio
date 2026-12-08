@@ -42,6 +42,7 @@ export function generateVfxJson(
       shape: {
         scale: roundTo(state.shape.scale, 3),
         length: roundTo(state.shape.length, 3),
+        height: roundTo(state.shape.height ?? state.shape.length, 3),
         thickness: roundTo(state.shape.thickness, 3),
         duration: roundTo(state.shape.duration, 2),
         play_count: Math.max(1, Math.min(999, Math.round(state.shape.playCount ?? 1))),

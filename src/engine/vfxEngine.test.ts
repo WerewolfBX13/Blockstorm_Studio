@@ -58,15 +58,25 @@ import {
   buildCurvedWindPanelGeometry,
   buildGroundRiftFissureGeometry,
   buildWhirlwindTorusBandGeometry,
+  buildIceDartGeometry,
+  buildLightingBoltPlumeGeometry,
+  buildLightingBoltShaftGeometry,
+  buildTornadoPoleCoreGeometry,
+  buildTornadoPoleHaloDiscGeometry,
+  buildShiftSpikesCrownGeometry,
 } from './vfxGeometry';
 import {
   computeDirectionalRowPoint,
   computeCirclePerimeterPoint,
   computeDelayedProjectileState,
+  computeBurrowStep,
+  computeDropletColumnFloorY,
+  computeRainDropletStep,
+  computeDirectionalShardStep,
 } from './vfxEmitters';
 
-test('all 133 Blockstorm VFX presets exist in A-Z order and apply cleanly with default disabled events', () => {
-  assert.equal(VFX_PRESETS.length, 133);
+test('all 146 Blockstorm VFX presets exist in A-Z order and apply cleanly with default disabled events', () => {
+  assert.equal(VFX_PRESETS.length, 146);
   const sorted = [...VFX_PRESETS].sort((a, b) => a.localeCompare(b));
   assert.deepEqual([...VFX_PRESETS], sorted, 'VFX_PRESETS must be strictly A-Z sorted');
   assert.equal(
@@ -97,6 +107,8 @@ test('all 133 Blockstorm VFX presets exist in A-Z order and apply cleanly with d
     'Claw Slash',
     'Cloud',
     'Cloud Blast',
+    'Cylinder Glow',
+    'Debris Rock',
     'Disc Vortex',
     'Disc Vortex (Directional)',
     'Earth Columns',
@@ -112,21 +124,28 @@ test('all 133 Blockstorm VFX presets exist in A-Z order and apply cleanly with d
     'Flames (Ground)',
     'Flames Spiral',
     'Fleen',
+    'Frozen Tornado',
     'Gas',
     'Gatling Gun (Laser)',
     'Gatling Gun (Projectile)',
     'Geyser',
-    'Geyser (Multi)',
+    'Geyser (Directional)',
     'Geyser Flames',
+    'Geyser Flames (Directional)',
     'Ground Smash',
     'Hexagon Shield',
+    'Ice Shard (Shot)',
+    'Ice Shards (Multi)',
     'Laser Sweep',
     'Lava Bubbles',
+    'Lighting Bolt',
     'Lighting Strike',
     'Lighting Strike (Multi)',
     'Lighting Sword',
     'Liquid Aura',
     'Magic Circle',
+    'Magma Ring',
+    'Magma Sphere',
     'Meteor',
     'Meteorites',
     'Nuke',
@@ -134,6 +153,8 @@ test('all 133 Blockstorm VFX presets exist in A-Z order and apply cleanly with d
     'Pulsar Wave',
     'Radiation',
     'Saber Slash',
+    'Shift Ring',
+    'Shift Spikes',
     'Signal Flare',
     'Signal Wave',
     'Slash Blow',
@@ -143,12 +164,15 @@ test('all 133 Blockstorm VFX presets exist in A-Z order and apply cleanly with d
     'Static Magic Circle',
     'Thunder Blast',
     'Thunder Dome',
+    'Tornado Pole',
     'Toxic Area',
     'Vulcan Eruption',
+    'Warp Wave',
     'Water Ripple',
     'Water Splash',
     'Whirlwind',
     'Whoosh',
+    'Whoosh (Multi)',
     'Wind Blow',
     'Zig-Zag Wave',
   ] as const) {
@@ -562,7 +586,7 @@ test('fadeInTime, fadeOutTime, and fadeStyle clamp, preserve across presets, and
   let state = createInitialVfxState();
   assert.equal(state.shape.fadeInTime, 0.15);
   assert.equal(state.shape.fadeOutTime, 0.35);
-  assert.equal(state.shape.fadeStyle, 'default');
+  assert.equal(state.shape.fadeStyle, 'root_tail');
 
   state = clampVfxShape(state, 'fadeInTime', 12.0);
   state = clampVfxShape(state, 'fadeOutTime', -3.0);
@@ -979,4 +1003,185 @@ test('NeoForge 1.21.1 mod files generator packages build.gradle, neoforge.mods.t
   // Verify buildNeoForgeZipBlob generates a valid Blob
   const blob = await buildNeoForgeZipBlob(vfxState);
   assert.ok(blob && blob.size > 1000, `Expected zip blob size > 1000 bytes, got ${blob?.size}`);
+});
+
+test('parseVfxJson maps renamed Geyser (Multi) and Rain (Ice Shard) legacy aliases cleanly', () => {
+  const geyserAlias = parseVfxJson({
+    format_version: '1.0.0',
+    blockstorm_vfx: {
+      identifier: 'blockstorm:legacy_multi_geyser',
+      preset: 'Geyser (Multi)',
+      archetype: 'multi_geyser',
+    },
+  });
+  assert.equal(geyserAlias.preset, 'Geyser (Directional)');
+  assert.equal(geyserAlias.archetype, 'multi_geyser');
+
+  const iceRainAlias = parseVfxJson({
+    format_version: '1.0.0',
+    blockstorm_vfx: {
+      identifier: 'blockstorm:legacy_rain_ice',
+      preset: 'Rain (Ice Shard)',
+      archetype: 'rain_ice_shard',
+    },
+  });
+  assert.equal(iceRainAlias.preset, 'Ice Shards (Multi)');
+  assert.equal(iceRainAlias.archetype, 'rain_ice_shard');
+});
+
+test('6 new procedural VFX geometries produce valid finite indexed BufferGeometry', () => {
+  const builders = [
+    ['IceDart', () => buildIceDartGeometry(0.14, 0.72, 0.08)],
+    ['LightingBoltPlume', () => buildLightingBoltPlumeGeometry(2.4, 0.56, 13)],
+    ['LightingBoltShaft', () => buildLightingBoltShaftGeometry(2.5, 0.28, 29)],
+    ['TornadoPoleCore', () => buildTornadoPoleCoreGeometry(1.0, 0.34, 0.44)],
+    ['TornadoPoleHaloDisc', () => buildTornadoPoleHaloDiscGeometry(0.22, 0.96, 0.09)],
+    ['ShiftSpikesCrown', () => buildShiftSpikesCrownGeometry(0.52, 1.05, 1.15, 12, 7)],
+  ] as const;
+
+  for (const [label, create] of builders) {
+    const geom = create();
+    const pos = geom.getAttribute('position');
+    const uv = geom.getAttribute('uv');
+    const norm = geom.getAttribute('normal');
+    assert.ok(pos && pos.count > 0, `${label} missing vertices`);
+    assert.ok(uv && uv.count === pos.count, `${label} UV count mismatch`);
+    assert.ok(norm && norm.count === pos.count, `${label} normal count mismatch`);
+    const index = geom.getIndex();
+    assert.ok(index && index.count >= 3, `${label} missing triangle indices`);
+    for (let i = 0; i < pos.count; i++) {
+      assert.ok(Number.isFinite(pos.getX(i)), `${label} non-finite X`);
+      assert.ok(Number.isFinite(pos.getY(i)), `${label} non-finite Y`);
+      assert.ok(Number.isFinite(pos.getZ(i)), `${label} non-finite Z`);
+    }
+    geom.dispose();
+  }
+});
+
+test('burrow dust, rain droplet, and directional ice shard collision helpers honor stop/bounce/pass modes', () => {
+  // Burrow step advances before hit, then hides mounds & stops emission after impact
+  const preHit = computeBurrowStep(0.25, 6.0, 3.0, true, true, 'stop');
+  assert.equal(preHit.collided, false);
+  assert.equal(preHit.moundsVisible, true);
+  assert.equal(preHit.emitAllowed, true);
+  assert.ok(preHit.headDist < 3.0);
+
+  const postHit = computeBurrowStep(0.75, 6.0, 3.0, true, true, 'stop');
+  assert.equal(postHit.collided, true);
+  assert.equal(postHit.moundsVisible, false);
+  assert.equal(postHit.emitAllowed, false);
+  assert.equal(postHit.headDist, 3.0);
+
+  const unblocked = computeBurrowStep(0.75, 6.0, 3.0, true, false, 'stop');
+  assert.equal(unblocked.collided, false);
+  assert.equal(unblocked.moundsVisible, true);
+
+  // Droplet column floor lookup checks blocks/entities strictly according to collideWith
+  const blocks = [{ minX: -1, maxX: 1, minY: 0, maxY: 2.0, minZ: 1, maxZ: 3 }];
+  const entities = [{ minX: -0.5, maxX: 0.5, minY: 0, maxY: 1.8, minZ: -0.5, maxZ: 0.5 }];
+  assert.equal(computeDropletColumnFloorY(0, 2, 3.5, blocks, entities, 'blocks'), 2.0);
+  assert.equal(computeDropletColumnFloorY(0, 2, 3.5, blocks, entities, 'entities'), 0.04);
+  assert.equal(computeDropletColumnFloorY(0, 0, 3.5, blocks, entities, 'entities'), 1.8);
+  assert.equal(computeDropletColumnFloorY(0, 2, 3.5, blocks, entities, 'none'), 0.04);
+
+  // Rain droplet bounce ONLY occurs when stopOnCollision=true, collideWith!=='none', hitBehavior==='bounce', and debrisBounce>0
+  const splatStop = computeRainDropletStep(0.85, 3.0, 0.04, true, 'stop', 'both', 0.45);
+  assert.equal(splatStop.impactedNow, true);
+  assert.equal(splatStop.bouncing, false);
+  assert.equal(splatStop.y, 0.04);
+
+  const bounced = computeRainDropletStep(0.8, 3.0, 0.04, true, 'bounce', 'both', 0.5);
+  assert.equal(bounced.impactedNow, true);
+  assert.equal(bounced.bouncing, true);
+  assert.ok(bounced.y > 0.04);
+
+  const passThrough = computeRainDropletStep(0.85, 3.0, 0.04, false, 'bounce', 'both', 0.5);
+  assert.equal(passThrough.impactedNow, false);
+  assert.equal(passThrough.bouncing, false);
+
+  // Directional ice shard stops/bounces on collider when enabled
+  const shardHit = computeDirectionalShardStep(0.7, 6.0, 2.0, true, true, 'stop', 0.3);
+  assert.equal(shardHit.impacted, true);
+  assert.equal(shardHit.bounced, false);
+  assert.equal(shardHit.dist, 2.0);
+
+  const shardBounce = computeDirectionalShardStep(0.7, 6.0, 2.0, true, true, 'bounce', 0.35);
+  assert.equal(shardBounce.impacted, true);
+  assert.equal(shardBounce.bounced, true);
+  assert.equal(shardBounce.dist, 2.0);
+
+  const shardPass = computeDirectionalShardStep(0.7, 6.0, 2.0, true, true, 'pass', 0.35);
+  assert.equal(shardPass.impacted, false);
+  assert.ok(Math.abs(shardPass.dist - 4.2) < 1e-6);
+});
+
+test('Geyser and Geyser (Directional) expose height defaults, clamp height, and round-trip in VFX JSON', () => {
+  let geyser = applyVfxPreset(createInitialVfxState(), 'Geyser');
+  assert.equal(geyser.shape.fadeStyle, 'root_tail');
+  assert.equal(geyser.shape.length, 4.8);
+  assert.equal(geyser.shape.height, 4.8);
+
+  geyser = clampVfxShape(geyser, 'height', 9.2);
+  assert.equal(geyser.shape.height, 9.2);
+  assert.equal(clampVfxShape(geyser, 'height', 30).shape.height, 20.0);
+
+  let multiGeyser = applyVfxPreset(createInitialVfxState(), 'Geyser (Directional)');
+  assert.equal(multiGeyser.shape.length, 6.5);
+  assert.equal(multiGeyser.shape.height, 2.2);
+
+  multiGeyser = clampVfxShape(multiGeyser, 'height', 5.4);
+  const jsonObj = generateVfxJson(multiGeyser);
+  const root = jsonObj.blockstorm_vfx as Record<string, unknown>;
+  delete root['x-blockstorm-vfx-state'];
+  const parsed = parseVfxJson(jsonObj);
+  assert.equal(parsed.shape.height, 5.4);
+  assert.equal(parsed.shape.fadeStyle, 'root_tail');
+
+  // Legacy Geyser JSON without height field falls back to length
+  const legacyGeyser = parseVfxJson({
+    format_version: '1.0.0',
+    blockstorm_vfx: {
+      identifier: 'blockstorm:legacy_geyser',
+      preset: 'Geyser',
+      archetype: 'geyser',
+      shape: { scale: 1.2, length: 7.5, thickness: 0.45, duration: 2.0 },
+    },
+  });
+  assert.equal(legacyGeyser.shape.height, 7.5);
+
+  let geyserFlames = applyVfxPreset(createInitialVfxState(), 'Geyser Flames');
+  assert.equal(geyserFlames.archetype, 'geyser_flames');
+  assert.equal(geyserFlames.shape.length, 4.8);
+  assert.equal(geyserFlames.shape.height, 4.8);
+  geyserFlames = clampVfxShape(geyserFlames, 'height', 8.4);
+  assert.equal(geyserFlames.shape.height, 8.4);
+  const gfJsonObj = generateVfxJson(geyserFlames);
+  const gfRoot = gfJsonObj.blockstorm_vfx as Record<string, unknown>;
+  delete gfRoot['x-blockstorm-vfx-state'];
+  assert.equal(parseVfxJson(gfJsonObj).shape.height, 8.4);
+
+  const legacyGeyserFlames = parseVfxJson({
+    format_version: '1.0.0',
+    blockstorm_vfx: {
+      identifier: 'blockstorm:legacy_geyser_flames',
+      preset: 'Geyser Flames',
+      archetype: 'geyser_flames',
+      shape: { scale: 1.5, length: 6.2, thickness: 0.46, duration: 1.9 },
+    },
+  });
+  assert.equal(legacyGeyserFlames.shape.height, 6.2);
+
+  let geyserFlamesDir = applyVfxPreset(createInitialVfxState(), 'Geyser Flames (Directional)');
+  assert.equal(geyserFlamesDir.archetype, 'geyser_flames_directional');
+  assert.equal(geyserFlamesDir.shape.length, 7.5);
+  assert.equal(geyserFlamesDir.shape.height, 2.2);
+  assert.equal(geyserFlamesDir.collision.snapToGround, true);
+  geyserFlamesDir = clampVfxShape(geyserFlamesDir, 'height', 5.6);
+  const gfdJsonObj = generateVfxJson(geyserFlamesDir);
+  const gfdRoot = gfdJsonObj.blockstorm_vfx as Record<string, unknown>;
+  delete gfdRoot['x-blockstorm-vfx-state'];
+  const gfdParsed = parseVfxJson(gfdJsonObj);
+  assert.equal(gfdParsed.preset, 'Geyser Flames (Directional)');
+  assert.equal(gfdParsed.archetype, 'geyser_flames_directional');
+  assert.equal(gfdParsed.shape.height, 5.6);
 });

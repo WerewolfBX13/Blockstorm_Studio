@@ -28,8 +28,11 @@ const LEGACY_PRESET_ALIASES: Record<string, VfxPresetName> = {
   'Fireplace Smoke': 'Smoke Trail',
   'Aura Shadow': 'Liquid Aura',
   'Earth Bending': 'Earth Columns',
-  'Multi Geyse': 'Geyser (Multi)',
-  'Multi Geyser': 'Geyser (Multi)',
+  'Multi Geyse': 'Geyser (Directional)',
+  'Multi Geyser': 'Geyser (Directional)',
+  'Geyser (Multi)': 'Geyser (Directional)',
+  'Rain (Ice Shard)': 'Ice Shards (Multi)',
+  'Rain (Ice Shards)': 'Ice Shards (Multi)',
   'Water Bending': 'Water Splash',
 };
 
@@ -396,6 +399,12 @@ function parseVfxJsonInternal(
     shape: {
       scale: Number(shape.scale ?? base.shape.scale),
       length: Number(shape.length ?? base.shape.length),
+      height: Number(
+        shape.height ??
+          (vfx.archetype === 'geyser' || vfx.archetype === 'geyser_flames'
+            ? shape.length ?? base.shape.height
+            : base.shape.height)
+      ),
       thickness: Number(shape.thickness ?? base.shape.thickness),
       duration: parsedDuration,
       playCount: Math.max(
