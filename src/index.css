@@ -32,13 +32,73 @@
   background: #3d4554;
 }
 
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Mobile iOS/Android touch ergonomics */
+html,
+body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+select,
+label {
+  touch-action: manipulation;
+}
+
 /* Crisp pixel preview for Minecraft textures */
 .pixelated {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
 
-/* Range input styling */
+/* Touch-friendly range input styling for iOS & Android */
 input[type='range'] {
   accent-color: #38bdf8;
+  touch-action: pan-x;
+  min-height: 24px;
+  background: transparent;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: #121418;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #38bdf8;
+  border: 2px solid #0f172a;
+  margin-top: -7px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+input[type='range'].accent-violet-400::-webkit-slider-thumb {
+  background: #a78bfa;
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #38bdf8;
+  border: 2px solid #0f172a;
+}
+
+input[type='range'].accent-violet-400::-moz-range-thumb {
+  background: #a78bfa;
 }

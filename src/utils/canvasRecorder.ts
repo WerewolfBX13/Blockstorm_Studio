@@ -12,19 +12,31 @@ export interface StartCanvasRecordingOptions {
   onError: (message: string) => void;
 }
 
-function pickSupportedWebmMime(): string {
-  if (typeof MediaRecorder === 'undefined') return '';
-  const candidates = [
-    'video/webm;codecs=vp9',
-    'video/webm;codecs=vp8',
-    'video/webm',
+interface SupportedVideoFormat {
+  mimeType: string;
+  extension: 'webm' | 'mp4';
+}
+
+function pickSupportedVideoFormat(): SupportedVideoFormat {
+  if (typeof MediaRecorder === 'undefined') {
+    return { mimeType: '', extension: 'webm' };
+  }
+  const candidates: SupportedVideoFormat[] = [
+    { mimeType: 'video/webm;codecs=vp9', extension: 'webm' },
+    { mimeType: 'video/webm;codecs=vp8', extension: 'webm' },
+    { mimeType: 'video/webm', extension: 'webm' },
+    { mimeType: 'video/mp4;codecs=h264', extension: 'mp4' },
+    { mimeType: 'video/mp4', extension: 'mp4' },
   ];
-  for (const mime of candidates) {
-    if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(mime)) {
-      return mime;
+  for (const candidate of candidates) {
+    if (
+      typeof MediaRecorder.isTypeSupported === 'function' &&
+      MediaRecorder.isTypeSupported(candidate.mimeType)
+    ) {
+      return candidate;
     }
   }
-  return '';
+  return { mimeType: '', extension: 'webm' };
 }
 
 export function triggerBlobDownload(blob: Blob, filename: string) {
@@ -52,11 +64,11 @@ export function startCanvasWebmRecording(
   } = options;
 
   if (typeof canvas.captureStream !== 'function') {
-    onError('Canvas captureStream is not supported in this browser.');
+    onError('Video capture is not supported in this mobile browser.');
     return null;
   }
   if (typeof MediaRecorder === 'undefined') {
-    onError('MediaRecorder WebM export is not supported in this browser.');
+    onError('Video preview recording is not supported in this browser.');
     return null;
   }
 
@@ -68,7 +80,7 @@ export function startCanvasWebmRecording(
     return null;
   }
 
-  const mimeType = pickSupportedWebmMime();
+  const { mimeType, extension } = pickSupportedVideoFormat();
   let recorder: MediaRecorder;
   try {
     recorder = mimeType
@@ -76,7 +88,7 @@ export function startCanvasWebmRecording(
       : new MediaRecorder(stream);
   } catch (err) {
     stream.getTracks().forEach((t) => t.stop());
-    onError(err instanceof Error ? err.message : 'Failed to initialize WebM MediaRecorder.');
+    onError(err instanceof Error ? err.message : 'Failed to initialize video recorder.');
     return null;
   }
 
@@ -101,7 +113,7 @@ export function startCanvasWebmRecording(
     if (finished) return;
     finished = true;
     cleanup();
-    onError('Recording failed while encoding WebM preview.');
+    onError('Recording failed while encoding preview video.');
   };
 
   recorder.onstop = () => {
@@ -109,9 +121,11 @@ export function startCanvasWebmRecording(
     finished = true;
     cleanup();
     onProgress?.(1);
-    const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+    const resolvedMime = mimeType || recorder.mimeType || (extension === 'mp4' ? 'video/mp4' : 'video/webm');
+    const resolvedExt = resolvedMime.includes('mp4') ? 'mp4' : 'webm';
+    const blob = new Blob(chunks, { type: resolvedMime });
     const safeSlug = (filenameBase.split(':').pop() || 'preview').replace(/[^a-z0-9_-]/gi, '_');
-    const filename = `${safeSlug}.preview.webm`;
+    const filename = `${safeSlug}.preview.${resolvedExt}`;
     triggerBlobDownload(blob, filename);
     onComplete(filename, blob.size);
   };
@@ -120,7 +134,7 @@ export function startCanvasWebmRecording(
     recorder.start(100);
   } catch (err) {
     cleanup();
-    onError(err instanceof Error ? err.message : 'Unable to start WebM recording.');
+    onError(err instanceof Error ? err.message : 'Unable to start video recording.');
     return null;
   }
 

@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
-  BookOpen,
   Check,
   Download,
   Menu,
@@ -16,16 +15,16 @@ import iconImg from '../assets/icon.png';
 import { MinecraftTarget } from '../types/particle';
 import { EditorMode } from '../types/vfx';
 import { MINECRAFT_TARGETS } from '../engine/snowstormExport';
+import { StudioLayoutMode } from '../utils/mobileLayout';
 import { usePWAInstall } from '../utils/usePWAInstall';
 
 interface TopBarProps {
   editorMode: EditorMode;
   identifier: string;
   target: MinecraftTarget;
-  guideEnabled: boolean;
+  layoutMode: StudioLayoutMode;
   onToggleEditorMode: () => void;
   onRenameIdentifier: (nextIdentifier: string) => void;
-  onToggleGuide: () => void;
   onOpenCompatibilityModal: () => void;
   onOpenSettings: () => void;
   onResetProject: () => void;
@@ -36,10 +35,9 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
   editorMode,
   identifier,
   target,
-  guideEnabled,
+  layoutMode,
   onToggleEditorMode,
   onRenameIdentifier,
-  onToggleGuide,
   onOpenCompatibilityModal,
   onOpenSettings,
   onResetProject,
@@ -47,6 +45,8 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
 }) => {
   const isVfx = editorMode === 'blockstorm_vfx';
   const compat = MINECRAFT_TARGETS[target];
+  const isDesktop = layoutMode === 'desktop';
+  const isLandscapeSplit = layoutMode === 'landscape_split';
   const [isEditingId, setIsEditingId] = useState(false);
   const [draftId, setDraftId] = useState(identifier);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -56,6 +56,12 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
     setDraftId(identifier);
     setIsEditingId(false);
   }, [identifier, editorMode]);
+
+  useEffect(() => {
+    if (isDesktop) {
+      setMobileMenuOpen(false);
+    }
+  }, [isDesktop]);
 
   const commitRename = () => {
     onRenameIdentifier(draftId);
@@ -69,179 +75,190 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
 
   return (
     <>
-      <header className="h-12 shrink-0 bg-[#171a20] border-b border-white/10 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4">
-        {/* Zone 1: Clickable Brand Mode Switcher ("Blockstorm Studio") */}
+      <header
+        className={`shrink-0 bg-[#171a20] border-b border-white/10 flex items-center justify-between gap-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] ${
+          isLandscapeSplit ? 'h-10' : 'h-12'
+        }`}
+      >
+        {/* Zone 1: Clickable Brand Mode Switcher */}
         <button
           type="button"
           onClick={onToggleEditorMode}
           data-testid="mode-switcher-btn"
-          data-guide="Editor Mode Switcher | Click to toggle between Vanilla Particle Editor (.particle.json) and Blockstorm VFX Shader Editor (.vfx.json)."
-          title="Click to switch between Vanilla Particle Editor and Blockstorm Particle Editor"
+          title="Tap to switch between Vanilla Particle Editor and Blockstorm VFX Editor"
           aria-label={`Blockstorm Studio — Active mode: ${
             isVfx ? 'Blockstorm Particle Editor' : 'Vanilla Particle Editor'
-          }. Click to switch mode.`}
-          className="group flex items-center gap-1.5 sm:gap-2 text-left whitespace-nowrap shrink-0 rounded-md px-1.5 sm:px-2 py-1 -ml-1 sm:-ml-2 hover:bg-white/5 transition-colors cursor-pointer"
+          }. Tap to switch mode.`}
+          className="group flex items-center gap-1.5 sm:gap-2 text-left whitespace-nowrap shrink-0 rounded-md px-1.5 py-1 -ml-1 hover:bg-white/5 transition-colors cursor-pointer"
         >
           <img src={iconImg} alt="Blockstorm" className="w-5 h-5 rounded-sm object-contain shrink-0" />
-          <span className="text-sm sm:text-base font-bold tracking-tight text-slate-100 group-hover:text-white">
-            Blockstorm<span className="hidden sm:inline"> Studio</span>
+          <span className="text-sm font-bold tracking-tight text-slate-100 group-hover:text-white">
+            Blockstorm<span className={isDesktop ? 'inline' : 'hidden sm:inline'}> Studio</span>
           </span>
           <span
-            className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-semibold border transition-colors ${
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] sm:text-[11px] font-semibold border transition-colors ${
               isVfx
                 ? 'bg-violet-500/20 border-violet-400/50 text-violet-200'
                 : 'bg-sky-500/15 border-sky-400/40 text-sky-200'
             }`}
           >
             {isVfx && <Sparkles className="w-3 h-3 text-violet-300" aria-hidden="true" />}
-            <span className="hidden md:inline">{isVfx ? 'Blockstorm Particle Editor' : 'Vanilla Particle Editor'}</span>
-            <span className="md:hidden">{isVfx ? 'VFX' : 'Vanilla'}</span>
+            <span>
+              {isDesktop
+                ? isVfx
+                  ? 'Blockstorm Particle Editor'
+                  : 'Vanilla Particle Editor'
+                : isVfx
+                  ? 'VFX'
+                  : 'Vanilla'}
+            </span>
             <ArrowLeftRight className="w-2.5 h-2.5 sm:w-3 sm:h-3 opacity-75" aria-hidden="true" />
           </span>
         </button>
 
         {/* Zone 2: Desktop Workspace Actions */}
-        <nav aria-label="Workspace actions" className="hidden md:flex items-center gap-4 text-xs font-medium text-slate-300">
-          {isEditingId ? (
-            <div
-              className={`flex items-center gap-1 bg-[#121418] border rounded px-2 py-0.5 ${
-                isVfx ? 'border-violet-400' : 'border-sky-400'
-              }`}
-            >
-              <input
-                type="text"
-                aria-label={isVfx ? 'VFX identifier' : 'Particle identifier'}
-                value={draftId}
-                autoFocus
-                onChange={(e) => setDraftId(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') commitRename();
-                  if (e.key === 'Escape') cancelRename();
-                }}
-                className="w-44 bg-transparent text-xs font-mono text-slate-100 focus:outline-none"
-                placeholder={isVfx ? 'blockstorm:my_vfx' : 'blockstorm:my_particle'}
-              />
-              <button
-                type="button"
-                aria-label="Confirm rename"
-                onClick={commitRename}
-                className="p-0.5 text-emerald-400 hover:text-emerald-300 cursor-pointer"
-              >
-                <Check className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Cancel rename"
-                onClick={cancelRename}
-                className="p-0.5 text-slate-400 hover:text-slate-200 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setDraftId(identifier);
-                setIsEditingId(true);
-              }}
-              data-guide="Rename Identifier | Sets the export namespace:id saved inside your JSON file so stacked events and mods reference it accurately."
-              title={isVfx ? 'Click to rename VFX identifier' : 'Click to rename particle identifier'}
-              aria-label={isVfx ? 'Rename VFX' : 'Rename Particle'}
-              className={`group flex items-center gap-1.5 px-2 py-1 rounded bg-[#121418] border border-white/10 transition-colors cursor-pointer ${
-                isVfx ? 'hover:border-violet-400/70' : 'hover:border-sky-400/70'
-              }`}
-            >
-              <span className="text-slate-200 font-mono truncate max-w-[200px]">{identifier}</span>
-              <Pencil
-                className={`w-3 h-3 text-slate-400 shrink-0 ${
-                  isVfx ? 'group-hover:text-violet-400' : 'group-hover:text-sky-400'
+        {isDesktop && (
+          <nav aria-label="Workspace actions" className="flex items-center gap-3.5 text-xs font-medium text-slate-300">
+            {isEditingId ? (
+              <div
+                className={`flex items-center gap-1 bg-[#121418] border rounded px-2 py-0.5 ${
+                  isVfx ? 'border-violet-400' : 'border-sky-400'
                 }`}
-                aria-hidden="true"
-              />
-            </button>
-          )}
+              >
+                <input
+                  type="text"
+                  aria-label={isVfx ? 'VFX identifier' : 'Particle identifier'}
+                  value={draftId}
+                  autoFocus
+                  onChange={(e) => setDraftId(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitRename();
+                    if (e.key === 'Escape') cancelRename();
+                  }}
+                  className="w-44 bg-transparent text-xs font-mono text-slate-100 focus:outline-none"
+                  placeholder={isVfx ? 'blockstorm:my_vfx' : 'blockstorm:my_particle'}
+                />
+                <button
+                  type="button"
+                  aria-label="Confirm rename"
+                  onClick={commitRename}
+                  className="p-0.5 text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cancel rename"
+                  onClick={cancelRename}
+                  className="p-0.5 text-slate-400 hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftId(identifier);
+                  setIsEditingId(true);
+                }}
+                title={isVfx ? 'Tap to rename VFX identifier' : 'Tap to rename particle identifier'}
+                aria-label={isVfx ? 'Rename VFX' : 'Rename Particle'}
+                className={`group flex items-center gap-1.5 px-2 py-1 rounded bg-[#121418] border border-white/10 transition-colors cursor-pointer ${
+                  isVfx ? 'hover:border-violet-400/70' : 'hover:border-sky-400/70'
+                }`}
+              >
+                <span className="text-slate-200 font-mono truncate max-w-[200px]">{identifier}</span>
+                <Pencil
+                  className={`w-3 h-3 text-slate-400 shrink-0 ${
+                    isVfx ? 'group-hover:text-violet-400' : 'group-hover:text-sky-400'
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={onOpenCompatibilityModal}
-            data-guide="Minecraft Target Compatibility | Inspects whether your active particle or VFX features work natively in Bedrock/Java or use the Blockstorm NeoForge 1.21.1 library."
-            className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              isVfx ? 'hover:text-violet-300' : 'hover:text-sky-400'
-            }`}
-          >
-            {isVfx ? 'Target: NeoForge 1.21.1' : `Target: ${compat.label}`}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleGuide}
-            aria-pressed={guideEnabled}
-            data-testid="guide-toggle-btn"
-            data-guide="Interactive Hover Guide | Toggle interactive help tooltips for sliders, switches, and grids while hovering over controls."
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              guideEnabled
-                ? isVfx
-                  ? 'bg-violet-500/25 border-violet-400 text-violet-200 shadow-sm shadow-violet-500/20'
-                  : 'bg-sky-500/25 border-sky-400 text-sky-200 shadow-sm shadow-sky-500/20'
-                : 'bg-[#121418] border-white/10 text-slate-300 hover:text-white hover:border-white/25'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Guide</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            data-testid="settings-open-btn"
-            data-guide="Blockstorm Particle Settings (ESC) | Open global HDR bloom, glow weight, No Glow, and Unlock Parameters overrides."
-            title="Blockstorm Particle Settings (ESC)"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-semibold bg-[#121418] border-white/10 text-slate-300 hover:text-white hover:border-violet-400/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Settings</span>
-          </button>
-
-          {isInstallable && (
             <button
               type="button"
-              onClick={install}
-              title="Install Blockstorm Studio PWA app on this device"
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-semibold bg-violet-500/20 border-violet-400/50 text-violet-200 hover:bg-violet-500/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={onOpenCompatibilityModal}
+              className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isVfx ? 'hover:text-violet-300' : 'hover:text-sky-400'
+              }`}
             >
-              <Smartphone className="w-3.5 h-3.5 text-violet-300" aria-hidden="true" />
-              <span>Install App</span>
+              {isVfx ? 'Target: NeoForge 1.21.1' : `Target: ${compat.label}`}
             </button>
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              data-testid="settings-open-btn"
+              title="Blockstorm Particle Settings"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-semibold bg-[#121418] border-white/10 text-slate-300 hover:text-white hover:border-violet-400/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Settings</span>
+            </button>
+
+            {isInstallable && (
+              <button
+                type="button"
+                onClick={install}
+                title="Install Blockstorm Studio app on this device"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-semibold bg-violet-500/20 border-violet-400/50 text-violet-200 hover:bg-violet-500/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-violet-300" aria-hidden="true" />
+                <span>Install App</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onResetProject}
+              className="hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Reset Defaults
+            </button>
+          </nav>
+        )}
+
+        {/* Zone 3: Mobile Action Sheet Trigger, Quick Settings & Primary Save CTA */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!isDesktop && (
+            <>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                data-testid="settings-open-btn"
+                aria-label="Open Particle Settings"
+                title="Particle Settings"
+                className="flex items-center justify-center w-8 h-8 rounded-md bg-[#121418] border border-white/15 text-slate-300 hover:text-white hover:border-violet-400/50 cursor-pointer"
+              >
+                <Settings className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                data-testid="workspace-menu-btn"
+                aria-label="Open Workspace Menu"
+                title="Open Workspace Actions"
+                className="flex items-center gap-1.5 h-8 px-2 rounded-md bg-[#121418] border border-white/15 text-slate-200 hover:text-white hover:border-white/30 cursor-pointer"
+              >
+                <Menu className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {isLandscapeSplit && (
+                  <span className="text-[11px] font-mono text-slate-300 truncate max-w-[120px]">
+                    {identifier.split(':').pop() || identifier}
+                  </span>
+                )}
+              </button>
+            </>
           )}
-
-          <button
-            type="button"
-            onClick={onResetProject}
-            data-guide="Reset Defaults | Restores all controls in the active editor back to their factory starter values."
-            className="hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Reset Defaults
-          </button>
-        </nav>
-
-        {/* Zone 3: Mobile Action Sheet Trigger & Primary CTA */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Open Workspace Menu"
-            title="Open Workspace Actions"
-            className="md:hidden flex items-center justify-center w-8 h-8 rounded-md bg-[#121418] border border-white/15 text-slate-300 hover:text-white hover:border-white/30 cursor-pointer"
-          >
-            <Menu className="w-4 h-4" aria-hidden="true" />
-          </button>
 
           <button
             type="button"
             onClick={onSaveJson}
-            data-guide="Save JSON | Exports your current particle or VFX configuration file directly to disk for Minecraft or re-importing later."
-            className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            data-testid="save-json-btn"
+            className={`flex items-center gap-1.5 h-8 px-2.5 sm:px-3.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               isVfx
                 ? 'bg-violet-500 hover:bg-violet-400 text-white'
                 : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
@@ -254,20 +271,28 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
         </div>
       </header>
 
-      {/* Mobile Workspace Actions Drawer */}
-      {mobileMenuOpen && (
+      {/* Mobile & Landscape Workspace Actions Sheet */}
+      {!isDesktop && mobileMenuOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Workspace Actions Menu"
-          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/70 backdrop-blur-xs md:hidden"
+          className={`fixed inset-0 z-50 flex bg-black/70 backdrop-blur-xs ${
+            isLandscapeSplit ? 'items-center justify-center p-3' : 'flex-col justify-end'
+          }`}
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileMenuOpen(false);
           }}
         >
-          <div className="w-full max-h-[85vh] bg-[#171a20] border-t border-white/20 rounded-t-2xl shadow-2xl overflow-y-auto flex flex-col pb-[max(1rem,env(safe-area-inset-bottom))] animate-in slide-in-from-bottom duration-200">
+          <div
+            className={`bg-[#171a20] border-white/20 shadow-2xl overflow-y-auto flex flex-col ${
+              isLandscapeSplit
+                ? 'w-full max-w-md max-h-[88dvh] rounded-2xl border'
+                : 'w-full max-h-[85dvh] rounded-t-2xl border-t pb-[max(1rem,env(safe-area-inset-bottom))]'
+            }`}
+          >
             {/* Header */}
-            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between sticky top-0 bg-[#171a20] z-10">
+            <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between sticky top-0 bg-[#171a20] z-10">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold text-slate-100">Workspace Actions</span>
                 <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
@@ -278,13 +303,13 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close menu"
-                className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-slate-400 hover:text-white"
+                className="w-9 h-9 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="p-4 space-y-4 text-xs">
+            <div className="p-3.5 space-y-3 text-xs">
               {/* Identifier Rename */}
               <div className="space-y-1.5 bg-[#121418] p-3 rounded-lg border border-white/10">
                 <label htmlFor="mobile-identifier-input" className="text-slate-300 font-semibold block">
@@ -297,7 +322,7 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
                     value={draftId}
                     onChange={(e) => setDraftId(e.target.value)}
                     placeholder={isVfx ? 'blockstorm:my_vfx' : 'blockstorm:my_particle'}
-                    className="flex-1 px-2.5 py-1.5 bg-[#171a20] border border-white/15 rounded text-xs font-mono text-slate-100 focus:outline-none focus:border-violet-400"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 bg-[#171a20] border border-white/15 rounded text-xs font-mono text-slate-100 focus:outline-none focus:border-violet-400"
                   />
                   <button
                     type="button"
@@ -344,27 +369,6 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
                 <span>Global Particle Settings (HDR Bloom & Glow)</span>
               </button>
 
-              {/* Interactive Guide Toggle */}
-              <button
-                type="button"
-                onClick={() => {
-                  onToggleGuide();
-                }}
-                className={`w-full flex items-center justify-between p-3 rounded-lg border font-semibold cursor-pointer ${
-                  guideEnabled
-                    ? 'bg-violet-500/20 border-violet-400 text-violet-200'
-                    : 'bg-[#121418] border-white/10 text-slate-300'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <BookOpen className="w-4 h-4" aria-hidden="true" />
-                  <span>Interactive Guide Tooltips</span>
-                </div>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-black/30">
-                  {guideEnabled ? 'Enabled' : 'Disabled'}
-                </span>
-              </button>
-
               {/* PWA Install Action */}
               {isInstallable && (
                 <button
@@ -377,7 +381,7 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
                 >
                   <div className="flex items-center gap-2">
                     <Smartphone className="w-4 h-4" aria-hidden="true" />
-                    <span>Install Blockstorm to Device (PWA)</span>
+                    <span>Install Blockstorm to Device</span>
                   </div>
                   <span className="text-[10px] uppercase font-bold bg-emerald-500/30 px-2 py-0.5 rounded">
                     Install
@@ -389,17 +393,17 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
                 <div className="p-3 rounded-lg bg-[#121418] border border-white/10 text-slate-300 space-y-1">
                   <div className="font-semibold text-slate-200 flex items-center gap-1.5">
                     <Smartphone className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                    <span>Install on iPhone / iPad:</span>
+                    <span>Add to iPhone / iPad Home Screen</span>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Tap the Safari <strong>Share</strong> button (⎋), then scroll down and tap <strong>Add to Home Screen</strong> (⊞) for full-screen touch mode.
+                    Tap Safari <strong>Share</strong>, then tap <strong>Add to Home Screen</strong> for full-screen landscape editing.
                   </p>
                 </div>
               )}
 
               {isInstalled && (
                 <div className="p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-500/30 text-emerald-300 text-center text-[11px] font-medium">
-                  ✓ Running in Standalone Mobile App Mode
+                  Running in Standalone App Mode
                 </div>
               )}
 

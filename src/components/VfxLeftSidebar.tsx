@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Search, Upload, X } from 'lucide-react';
 import { FLOW_PRESETS, ParticleProjectState } from '../types/particle';
 import {
@@ -249,6 +249,53 @@ const YesNoSwitch: React.FC<YesNoSwitchProps> = ({
   </div>
 );
 
+type VfxPresetItem = (typeof VFX_PRESETS)[number];
+
+interface VfxPresetGridProps {
+  filtered: VfxPresetItem[];
+  selectedPreset: string;
+  search: string;
+  onSelectPreset: (preset: VfxPresetItem) => void;
+}
+
+const VfxPresetGrid: React.FC<VfxPresetGridProps> = React.memo(
+  ({ filtered, selectedPreset, search, onSelectPreset }) => (
+    <div className="grid grid-cols-2 gap-1.5 max-h-60 overflow-y-auto p-1 bg-[#121418] rounded-md border border-white/10">
+      {filtered.map((preset) => {
+        const selected = selectedPreset === preset;
+        const def = VFX_PRESET_DEFINITIONS[preset];
+        const cat =
+          def?.category && CATEGORY_DOTS[def.category as Exclude<VfxCategory, 'All'>]
+            ? def.category
+            : 'Arcane';
+        const dotClass =
+          CATEGORY_DOTS[cat as Exclude<VfxCategory, 'All'>] || 'bg-violet-400';
+        return (
+          <button
+            key={preset}
+            type="button"
+            onClick={() => onSelectPreset(preset)}
+            title={`${preset} (${cat}) - ${def?.description || ''}`}
+            className={`flex items-center gap-1.5 px-2 py-1.5 text-left rounded border transition-colors cursor-pointer ${
+              selected
+                ? 'bg-violet-500/20 border-violet-400 text-violet-200'
+                : 'bg-[#181c23] border-white/5 text-slate-300 hover:border-white/25 hover:bg-[#1e232d]'
+            }`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
+            <span className="text-[11px] font-medium truncate flex-1">{preset}</span>
+          </button>
+        );
+      })}
+      {filtered.length === 0 && (
+        <div className="col-span-2 py-4 text-center text-xs text-slate-400">
+          No VFX presets match &quot;{search}&quot;
+        </div>
+      )}
+    </div>
+  )
+);
+
 export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
   state,
   particleLibrary,
@@ -403,11 +450,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
     Object.values(VFX_PRESET_DEFINITIONS)[0];
   const importedParticleIds = useMemo(() => Object.keys(particleLibrary), [particleLibrary]);
   const importedVfxIds = useMemo(() => Object.keys(vfxLibrary), [vfxLibrary]);
+  const handleSelectPreset = useCallback(
+    (preset: VfxPresetItem) => onChangeState((p) => applyVfxPreset(p, preset)),
+    [onChangeState]
+  );
 
   return (
     <aside
       aria-label="Blockstorm VFX Controls"
-      className="w-full lg:w-[340px] shrink-0 bg-[#171a20] lg:border-r border-white/10 flex flex-col min-h-0"
+      className="w-full flex-1 bg-[#171a20] flex flex-col min-h-0"
     >
       <input
         ref={eventFileInputRef}
@@ -500,39 +551,12 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
                 })}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 max-h-60 overflow-y-auto p-1 bg-[#121418] rounded-md border border-white/10">
-                {filtered.map((preset) => {
-                  const selected = state.preset === preset;
-                  const def = VFX_PRESET_DEFINITIONS[preset] || activeDef;
-                  const cat =
-                    def?.category && CATEGORY_DOTS[def.category as Exclude<VfxCategory, 'All'>]
-                      ? def.category
-                      : 'Arcane';
-                  const dotClass =
-                    CATEGORY_DOTS[cat as Exclude<VfxCategory, 'All'>] || 'bg-violet-400';
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => onChangeState((p) => applyVfxPreset(p, preset))}
-                      title={`${preset} (${cat}) - ${def?.description || ''}`}
-                      className={`flex items-center gap-1.5 px-2 py-1.5 text-left rounded border transition-colors cursor-pointer ${
-                        selected
-                          ? 'bg-violet-500/20 border-violet-400 text-violet-200'
-                          : 'bg-[#181c23] border-white/5 text-slate-300 hover:border-white/25 hover:bg-[#1e232d]'
-                      }`}
-                    >
-                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
-                      <span className="text-[11px] font-medium truncate flex-1">{preset}</span>
-                    </button>
-                  );
-                })}
-                {filtered.length === 0 && (
-                  <div className="col-span-2 py-4 text-center text-xs text-slate-400">
-                    No VFX presets match &quot;{search}&quot;
-                  </div>
-                )}
-              </div>
+              <VfxPresetGrid
+                filtered={filtered}
+                selectedPreset={state.preset}
+                search={search}
+                onSelectPreset={handleSelectPreset}
+              />
 
               <div className="p-2.5 rounded-md bg-[#121418] border border-white/10 space-y-1">
                 <div className="flex items-center justify-between text-xs">

@@ -1,0 +1,53 @@
+appId: com.blockstorm.studio
+productName: Blockstorm Studio
+copyright: Copyright © 2026 Blockstorm Studio
+directories:
+  output: release
+files:
+  - dist/**/*
+  - electron/main.cjs
+  - src/assets/icon.png
+  - package.json
+extraMetadata:
+  main: electron/main.cjs
+asar: true
+win:
+  icon: src/assets/icon.png
+  artifactName: Blockstorm-Studio-${version}-win-${arch}.${ext}
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+mac:
+  icon: src/assets/icon.png
+  category: public.app-category.graphics-design
+  artifactName: Blockstorm-Studio-${version}-mac-${arch}.${ext}
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+linux:
+  icon: src/assets/icon.png
+  category: Graphics
+  artifactName: Blockstorm-Studio-${version}-linux-${arch}.${ext}
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64

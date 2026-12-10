@@ -1,0 +1,9 @@
+{
+  "appId": "com.blockstorm.studio",
+  "appName": "Blockstorm Studio",
+  "webDir": "dist",
+  "backgroundColor": "#121418",
+  "server": {
+    "androidScheme": "https"
+  }
+}

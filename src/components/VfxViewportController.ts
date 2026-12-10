@@ -3,8 +3,8 @@ import { ParticleProjectState } from '../types/particle';
 import { VfxArchetype, VfxDebrisStyle, VfxProjectState, VfxPuffStyle } from '../types/vfx';
 import {
   createStylizedPuffMaterial,
-  createVfxShaderMaterial,
   getVfxFragmentShaderForArchetype,
+  getVfxVertexShaderForArchetype,
 } from '../engine/vfxShaders';
 import {
   computeAimDirection,
@@ -385,13 +385,12 @@ export class VfxViewportController {
   private bounceGroup = new THREE.Group();
   private impactGroup = new THREE.Group();
 
-  private primaryMat: THREE.ShaderMaterial;
-  private ringMat: THREE.ShaderMaterial;
-  private darkRoleMat: THREE.ShaderMaterial;
-  private crownRoleMat: THREE.ShaderMaterial;
-  private earthColMats: THREE.ShaderMaterial[] = [];
+  private sharedUniforms: Record<string, THREE.IUniform>;
+  private archMatCache = new Map<string, THREE.ShaderMaterial>();
+  private currentArchShaderIdx = 0;
+  private activeRoleMats: THREE.ShaderMaterial[] = [];
+  private earthColMatsArr: THREE.ShaderMaterial[] | null = null;
   private voidMat: THREE.MeshBasicMaterial;
-  private goldRingMat: THREE.ShaderMaterial;
   private coreMat: THREE.MeshBasicMaterial;
   private impactMat: THREE.MeshBasicMaterial;
 
@@ -491,14 +490,101 @@ export class VfxViewportController {
   private cachedAccentColor = new THREE.Color('#e0f2fe');
   private warmupProxyGroup: THREE.Group;
 
+  private getRoleMat(roleKey: string, subRole: number, isEarthCol = false): THREE.ShaderMaterial {
+    const idx = this.currentArchShaderIdx;
+    const cacheKey = `${idx}:${roleKey}`;
+    let mat = this.archMatCache.get(cacheKey);
+    if (!mat) {
+      mat = new THREE.ShaderMaterial({
+        uniforms: {
+          ...this.sharedUniforms,
+          uSubRole: { value: subRole },
+          ...(isEarthCol ? { uFadeInLevel: { value: 1 }, uFadeOutLevel: { value: 1 } } : {}),
+        },
+        vertexShader: getVfxVertexShaderForArchetype(idx),
+        fragmentShader: getVfxFragmentShaderForArchetype(idx),
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+      mat.customProgramCacheKey = () => `blockstorm-vfx-arch-${idx}`;
+      this.archMatCache.set(cacheKey, mat);
+    }
+    if (!this.activeRoleMats.includes(mat)) {
+      this.activeRoleMats.push(mat);
+    }
+    return mat;
+  }
+
+  private get primaryMat(): THREE.ShaderMaterial {
+    return this.getRoleMat('primary', 0);
+  }
+  private get ringMat(): THREE.ShaderMaterial {
+    return this.getRoleMat('ring', 1);
+  }
+  private get darkRoleMat(): THREE.ShaderMaterial {
+    return this.getRoleMat('dark', 4);
+  }
+  private get crownRoleMat(): THREE.ShaderMaterial {
+    return this.getRoleMat('crown', 2);
+  }
+  private get goldRingMat(): THREE.ShaderMaterial {
+    return this.getRoleMat('gold', 3);
+  }
+  private get earthColMats(): THREE.ShaderMaterial[] {
+    if (!this.earthColMatsArr) {
+      this.earthColMatsArr = Array.from({ length: 5 }, (_, idx) =>
+        this.getRoleMat(`earthCol${idx}`, 0, true)
+      );
+    } else {
+      for (const m of this.earthColMatsArr) {
+        if (!this.activeRoleMats.includes(m)) {
+          this.activeRoleMats.push(m);
+        }
+      }
+    }
+    return this.earthColMatsArr;
+  }
+
   constructor(scene: THREE.Scene) {
-    this.primaryMat = createVfxShaderMaterial({ subRole: 0 });
-    this.ringMat = createVfxShaderMaterial({ blendMode: 'add', subRole: 1 });
-    this.darkRoleMat = createVfxShaderMaterial({ blendMode: 'translucent', subRole: 4 });
-    this.crownRoleMat = createVfxShaderMaterial({ blendMode: 'add', subRole: 2 });
-    this.earthColMats = Array.from({ length: 5 }, () =>
-      createVfxShaderMaterial({ blendMode: 'alpha_cutout', subRole: 0 })
-    );
+    this.sharedUniforms = {
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+      uOnceFade: { value: 1 },
+      uPixelMode: { value: 0 },
+      uPixelRes: { value: 24 },
+      uColorSteps: { value: 6 },
+      uPrimaryColor: { value: new THREE.Color('#38bdf8') },
+      uSecondaryColor: { value: new THREE.Color('#0284c7') },
+      uAccentColor: { value: new THREE.Color('#ffffff') },
+      uFresnelPower: { value: 1.8 },
+      uScrollSpeed: { value: 1.5 },
+      uAlphaCutout: { value: 0.12 },
+      uDistortion: { value: 0.25 },
+      uEmissiveBoost: { value: 2.0 },
+      uSwirl: { value: 1.0 },
+      uTurbulence: { value: 0.3 },
+      uThickness: { value: 0.3 },
+      uImpactPulse: { value: 0.4 },
+      uArchetype: { value: 0 },
+      uHitMode: { value: 0 },
+      uBillow: { value: 0.0 },
+      uDissolveEdge: { value: 0.0 },
+      uNoGlow: { value: 0 },
+      uGlowRange: { value: 2.0 },
+      uDoubleSided: { value: 1 },
+      uFadeInLevel: { value: 1 },
+      uFadeOutLevel: { value: 1 },
+      uFadeStyle: { value: 0 },
+      uBeamOrigin: { value: new THREE.Vector3(0, 1.5, 0) },
+      uBeamDir: { value: new THREE.Vector3(0, 0, 1) },
+      uOccluderPos: { value: new THREE.Vector3(0, -99, 0) },
+      uOccluderHalf: { value: new THREE.Vector3(0.5, 0.5, 0.5) },
+      uHitDist: { value: 100 },
+      uBlendMode: { value: 0 },
+    };
     this.voidMat = new THREE.MeshBasicMaterial({
       color: 0x030306,
       transparent: true,
@@ -506,7 +592,6 @@ export class VfxViewportController {
       depthWrite: true,
       toneMapped: false,
     });
-    this.goldRingMat = createVfxShaderMaterial({ blendMode: 'add', subRole: 3 });
 
     this.coreMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -708,7 +793,7 @@ export class VfxViewportController {
     const warmupTinyGeo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
     this.warmupProxyGroup = new THREE.Group();
     this.warmupProxyGroup.visible = false;
-    for (const m of [this.primaryMat, this.ringMat, this.darkRoleMat, this.goldRingMat]) {
+    for (const m of [this.primaryMat, this.ringMat]) {
       const proxy = new THREE.Mesh(warmupTinyGeo, m);
       proxy.position.set(0, -100, 0);
       this.warmupProxyGroup.add(proxy);
@@ -849,24 +934,13 @@ export class VfxViewportController {
   private rebuildArchetype(archetype: VfxArchetype) {
     this.clearEffectGroup();
     this.currentArchetype = archetype;
-
-    // Bind compact cached per-archetype fragment shader (~200 lines vs ~2,000-line uber-shader)
     const archShaderIdx = ARCHETYPE_SHADER_INDEX[archetype] ?? 0;
-    const archFrag = getVfxFragmentShaderForArchetype(archShaderIdx);
-    const cacheKeyFn = () => `blockstorm-vfx-arch-${archShaderIdx}`;
-    for (const mat of [
-      this.primaryMat,
-      this.ringMat,
-      this.darkRoleMat,
-      this.crownRoleMat,
-      this.goldRingMat,
-      ...this.earthColMats,
-    ]) {
-      if (mat.fragmentShader !== archFrag) {
-        mat.fragmentShader = archFrag;
-        mat.customProgramCacheKey = cacheKeyFn;
-        mat.needsUpdate = true;
-      }
+    this.currentArchShaderIdx = archShaderIdx;
+    this.activeRoleMats = [];
+    this.earthColMatsArr = null;
+    const activePrimary = this.primaryMat;
+    for (const seg of this.beamSegmentPool) {
+      seg.outer.material = activePrimary;
     }
 
     switch (archetype) {
@@ -5669,79 +5743,116 @@ export class VfxViewportController {
           ? 2.0
           : 0.0;
 
-    // Push synced uniforms to base shader materials
-    for (const mat of [
-      this.primaryMat,
-      this.ringMat,
-      this.darkRoleMat,
-      this.crownRoleMat,
-      this.goldRingMat,
-      ...this.earthColMats,
-      this.firePuffMat,
-      this.smokePuffMat,
-      this.sparkMat,
-      this.decalMat,
-    ]) {
-      mat.uniforms.uTime.value = this.elapsed;
-      mat.uniforms.uProgress.value = progress;
-      mat.uniforms.uOnceFade.value = onceFade;
-      mat.uniforms.uPixelMode.value = pixModeIdx;
-      mat.uniforms.uPixelRes.value = vfx.shader.pixelResolution;
-      mat.uniforms.uColorSteps.value = vfx.shader.colorSteps;
-      mat.uniforms.uPrimaryColor.value.copy(this.cachedPrimaryColor);
-      mat.uniforms.uSecondaryColor.value.copy(this.cachedSecondaryColor);
-      mat.uniforms.uAccentColor.value.copy(this.cachedAccentColor);
-      mat.uniforms.uFresnelPower.value = vfx.shader.fresnelPower;
-      mat.uniforms.uScrollSpeed.value = vfx.shader.scrollSpeed;
-      mat.uniforms.uAlphaCutout.value = vfx.shader.alphaCutout;
-      mat.uniforms.uDistortion.value = vfx.shader.distortion;
-      mat.uniforms.uEmissiveBoost.value = vfx.shader.emissiveBoost;
-      mat.uniforms.uSwirl.value = vfx.shape.swirl;
-      mat.uniforms.uTurbulence.value = vfx.shape.turbulence;
-      mat.uniforms.uThickness.value = vfx.shape.thickness;
-      if (mat.uniforms.uBlendMode) {
-        mat.uniforms.uBlendMode.value = blendModeIdx;
-      }
-      if (vfx.archetype === 'acid_hazard') {
-        // React to overlapping entities or nearby debris/origin movement
-        const { entities } = getCollidersForState(envState);
-        let touching = false;
-        for (const ent of entities) {
-          const cx = (ent.minX + ent.maxX) * 0.5;
-          const cz = (ent.minZ + ent.maxZ) * 0.5;
-          const horiz = Math.hypot(cx - ox, cz - oz);
-          if (horiz < s * 1.5 && ent.minY <= oy + 0.65) {
-            touching = true;
-            break;
-          }
-        }
-        if (touching || this.originSpeed > 0.25) {
-          this.acidHazardReactivePulse = Math.min(1.0, this.acidHazardReactivePulse + dt * 4.5);
-        } else {
-          this.acidHazardReactivePulse = Math.max(0.0, this.acidHazardReactivePulse - dt * 1.6);
+    if (vfx.archetype === 'acid_hazard') {
+      const { entities } = getCollidersForState(envState);
+      let touching = false;
+      for (const ent of entities) {
+        const cx = (ent.minX + ent.maxX) * 0.5;
+        const cz = (ent.minZ + ent.maxZ) * 0.5;
+        const horiz = Math.hypot(cx - ox, cz - oz);
+        if (horiz < s * 1.5 && ent.minY <= oy + 0.65) {
+          touching = true;
+          break;
         }
       }
-      mat.uniforms.uImpactPulse.value =
-        vfx.archetype === 'acid_hazard'
-          ? this.acidHazardReactivePulse
-          : vfx.collision.shieldImpactRipple
-            ? 1.0
-            : 0.0;
-      mat.uniforms.uArchetype.value = archIdx;
-      mat.uniforms.uHitMode.value = hitModeUniform;
-      mat.uniforms.uBillow.value = vfx.shape.billowAmount;
-      mat.uniforms.uDissolveEdge.value = vfx.shader.dissolveEdge;
-      mat.uniforms.uBeamOrigin.value.set(ox, oy, oz);
-      mat.uniforms.uBeamDir.value.set(ax, ay, az);
-      mat.uniforms.uOccluderPos.value.set(occluderCenter[0], occluderCenter[1], occluderCenter[2]);
-      mat.uniforms.uOccluderHalf.value.set(occluderHalf[0], occluderHalf[1], occluderHalf[2]);
-      mat.uniforms.uHitDist.value = hitDistUniform;
-      mat.uniforms.uNoGlow.value = vfx.shader.noGlow ? 1.0 : 0.0;
-      mat.uniforms.uGlowRange.value = vfx.shader.glowRange;
-      mat.uniforms.uDoubleSided.value = vfx.shader.doubleSided ? 1.0 : 0.0;
-      mat.uniforms.uFadeInLevel.value = fadeParams.inLevel;
-      mat.uniforms.uFadeOutLevel.value = fadeParams.outLevel;
-      mat.uniforms.uFadeStyle.value = fadeParams.styleIndex;
+      if (touching || this.originSpeed > 0.25) {
+        this.acidHazardReactivePulse = Math.min(1.0, this.acidHazardReactivePulse + dt * 4.5);
+      } else {
+        this.acidHazardReactivePulse = Math.max(0.0, this.acidHazardReactivePulse - dt * 1.6);
+      }
+    }
+    const impactPulseVal =
+      vfx.archetype === 'acid_hazard'
+        ? this.acidHazardReactivePulse
+        : vfx.collision.shieldImpactRipple
+          ? 1.0
+          : 0.0;
+
+    // Single-pass update across shared uniform references (covers all pooled archetype materials)
+    const su = this.sharedUniforms;
+    su.uTime.value = this.elapsed;
+    su.uProgress.value = progress;
+    su.uOnceFade.value = onceFade;
+    su.uPixelMode.value = pixModeIdx;
+    su.uPixelRes.value = vfx.shader.pixelResolution;
+    su.uColorSteps.value = vfx.shader.colorSteps;
+    su.uPrimaryColor.value.copy(this.cachedPrimaryColor);
+    su.uSecondaryColor.value.copy(this.cachedSecondaryColor);
+    su.uAccentColor.value.copy(this.cachedAccentColor);
+    su.uFresnelPower.value = vfx.shader.fresnelPower;
+    su.uScrollSpeed.value = vfx.shader.scrollSpeed;
+    su.uAlphaCutout.value = vfx.shader.alphaCutout;
+    su.uDistortion.value = vfx.shader.distortion;
+    su.uEmissiveBoost.value = vfx.shader.emissiveBoost;
+    su.uSwirl.value = vfx.shape.swirl;
+    su.uTurbulence.value = vfx.shape.turbulence;
+    su.uThickness.value = vfx.shape.thickness;
+    su.uBlendMode.value = blendModeIdx;
+    su.uImpactPulse.value = impactPulseVal;
+    su.uArchetype.value = archIdx;
+    su.uHitMode.value = hitModeUniform;
+    su.uBillow.value = vfx.shape.billowAmount;
+    su.uDissolveEdge.value = vfx.shader.dissolveEdge;
+    su.uBeamOrigin.value.set(ox, oy, oz);
+    su.uBeamDir.value.set(ax, ay, az);
+    su.uOccluderPos.value.set(occluderCenter[0], occluderCenter[1], occluderCenter[2]);
+    su.uOccluderHalf.value.set(occluderHalf[0], occluderHalf[1], occluderHalf[2]);
+    su.uHitDist.value = hitDistUniform;
+    su.uNoGlow.value = vfx.shader.noGlow ? 1.0 : 0.0;
+    su.uGlowRange.value = vfx.shader.glowRange;
+    su.uDoubleSided.value = vfx.shader.doubleSided ? 1.0 : 0.0;
+    su.uFadeInLevel.value = fadeParams.inLevel;
+    su.uFadeOutLevel.value = fadeParams.outLevel;
+    su.uFadeStyle.value = fadeParams.styleIndex;
+
+    const puffStyleIdx =
+      vfx.shape.puffStyle === 'voxel_blocks'
+        ? 1
+        : vfx.shape.puffStyle === 'wispy_rings'
+          ? 2
+          : vfx.shape.puffStyle === 'soft_clouds'
+            ? 3
+            : 0;
+    const hasPuffOrDecal = vfx.shape.puffDensity > 0;
+    if (hasPuffOrDecal) {
+      for (const mat of [this.firePuffMat, this.smokePuffMat, this.sparkMat, this.decalMat]) {
+        mat.uniforms.uTime.value = this.elapsed;
+        mat.uniforms.uProgress.value = progress;
+        mat.uniforms.uOnceFade.value = onceFade;
+        mat.uniforms.uPixelMode.value = pixModeIdx;
+        mat.uniforms.uPixelRes.value = vfx.shader.pixelResolution;
+        mat.uniforms.uColorSteps.value = vfx.shader.colorSteps;
+        mat.uniforms.uPrimaryColor.value.copy(this.cachedPrimaryColor);
+        mat.uniforms.uSecondaryColor.value.copy(this.cachedSecondaryColor);
+        mat.uniforms.uAccentColor.value.copy(this.cachedAccentColor);
+        mat.uniforms.uFresnelPower.value = vfx.shader.fresnelPower;
+        mat.uniforms.uScrollSpeed.value = vfx.shader.scrollSpeed;
+        mat.uniforms.uAlphaCutout.value = vfx.shader.alphaCutout;
+        mat.uniforms.uDistortion.value = vfx.shader.distortion;
+        mat.uniforms.uEmissiveBoost.value = vfx.shader.emissiveBoost;
+        mat.uniforms.uSwirl.value = vfx.shape.swirl;
+        mat.uniforms.uTurbulence.value = vfx.shape.turbulence;
+        mat.uniforms.uThickness.value = vfx.shape.thickness;
+        mat.uniforms.uImpactPulse.value = impactPulseVal;
+        mat.uniforms.uArchetype.value = archIdx;
+        mat.uniforms.uHitMode.value = hitModeUniform;
+        mat.uniforms.uBillow.value = vfx.shape.billowAmount;
+        mat.uniforms.uDissolveEdge.value = vfx.shader.dissolveEdge;
+        mat.uniforms.uBeamOrigin.value.set(ox, oy, oz);
+        mat.uniforms.uBeamDir.value.set(ax, ay, az);
+        mat.uniforms.uOccluderPos.value.set(occluderCenter[0], occluderCenter[1], occluderCenter[2]);
+        mat.uniforms.uOccluderHalf.value.set(occluderHalf[0], occluderHalf[1], occluderHalf[2]);
+        mat.uniforms.uHitDist.value = hitDistUniform;
+        mat.uniforms.uNoGlow.value = vfx.shader.noGlow ? 1.0 : 0.0;
+        mat.uniforms.uGlowRange.value = vfx.shader.glowRange;
+        mat.uniforms.uDoubleSided.value = vfx.shader.doubleSided ? 1.0 : 0.0;
+        mat.uniforms.uFadeInLevel.value = fadeParams.inLevel;
+        mat.uniforms.uFadeOutLevel.value = fadeParams.outLevel;
+        mat.uniforms.uFadeStyle.value = fadeParams.styleIndex;
+        if (mat.uniforms.uPuffStyle) {
+          mat.uniforms.uPuffStyle.value = puffStyleIdx;
+        }
+      }
     }
 
     // Sequential 1->5 column fade-in/fade-out for Earth Columns
@@ -5749,8 +5860,9 @@ export class VfxViewportController {
       const fiDur = Math.max(0.01, vfx.shape.fadeInTime);
       const foDur = Math.max(0.01, vfx.shape.fadeOutTime);
       const foStart = Math.max(0, duration - foDur);
-      for (let ci = 0; ci < this.earthColMats.length; ci++) {
-        const cMat = this.earthColMats[ci];
+      const cols = this.earthColMats;
+      for (let ci = 0; ci < cols.length; ci++) {
+        const cMat = cols[ci];
         const colInStart = (ci / 5) * fiDur * 0.72;
         const colInSpan = Math.max(0.02, fiDur * 0.28);
         const colIn = vfx.shape.fadeInTime <= 0.01
@@ -5766,23 +5878,9 @@ export class VfxViewportController {
       }
     }
 
-    const puffStyleIdx =
-      vfx.shape.puffStyle === 'voxel_blocks'
-        ? 1
-        : vfx.shape.puffStyle === 'wispy_rings'
-          ? 2
-          : vfx.shape.puffStyle === 'soft_clouds'
-            ? 3
-            : 0;
-    for (const pMat of [this.firePuffMat, this.smokePuffMat, this.sparkMat, this.decalMat]) {
-      if (pMat.uniforms.uPuffStyle) {
-        pMat.uniforms.uPuffStyle.value = puffStyleIdx;
-      }
-    }
-
-    // Update blending state and depthWrite directly (WebGL state toggles — do NOT set needsUpdate = true or Three.js recompiles all shaders!)
+    // Update blending state and depthWrite directly on active role materials only
     const wantDepthWrite = vfx.shader.blendMode === 'alpha_cutout';
-    for (const mat of [this.primaryMat, this.ringMat, this.darkRoleMat, this.crownRoleMat, this.goldRingMat, ...this.earthColMats]) {
+    for (const mat of this.activeRoleMats) {
       if (mat.blending !== blend || mat.depthWrite !== wantDepthWrite) {
         mat.blending = blend;
         mat.depthWrite = wantDepthWrite;
@@ -6574,15 +6672,13 @@ export class VfxViewportController {
 
   public dispose() {
     this.clearEffectGroup();
-    this.primaryMat.dispose();
-    this.ringMat.dispose();
-    this.darkRoleMat.dispose();
-    this.crownRoleMat.dispose();
-    for (const cm of this.earthColMats) {
-      cm.dispose();
+    for (const mat of this.archMatCache.values()) {
+      mat.dispose();
     }
+    this.archMatCache.clear();
+    this.earthColMatsArr = null;
+    this.activeRoleMats = [];
     this.voidMat.dispose();
-    this.goldRingMat.dispose();
     this.coreMat.dispose();
     this.impactMat.dispose();
     for (const pair of Object.values(this.puffGeoCache)) {

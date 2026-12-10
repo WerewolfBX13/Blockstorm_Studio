@@ -1,16 +1,16 @@
 const { app, BrowserWindow, shell } = require('electron');
 const path = require('path');
 
-function createMainWindow() {
+function createWindow() {
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1024,
-    minHeight: 680,
-    backgroundColor: '#111318',
+    minWidth: 960,
+    minHeight: 600,
     title: 'Blockstorm Studio',
-    icon: path.join(__dirname, '../src/assets/icon.png'),
+    backgroundColor: '#121418',
     autoHideMenuBar: true,
+    icon: path.join(__dirname, '..', 'src', 'assets', 'icon.png'),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -18,24 +18,22 @@ function createMainWindow() {
     },
   });
 
-  // Load the built Vite SPA offline from dist/index.html
-  win.loadFile(path.join(__dirname, '../dist/index.html'));
-
-  // Open external links in default browser rather than inside the app window
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
       shell.openExternal(url);
     }
     return { action: 'deny' };
   });
+
+  win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 }
 
 app.whenReady().then(() => {
-  createMainWindow();
+  createWindow();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
+      createWindow();
     }
   });
 });

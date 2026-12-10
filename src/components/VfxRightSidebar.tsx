@@ -79,7 +79,7 @@ export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = React.memo(({
   return (
     <aside
       aria-label="VFX Shader Palette and Export"
-      className="w-full lg:w-[330px] shrink-0 bg-[#171a20] lg:border-l border-white/10 flex flex-col min-h-0"
+      className="w-full flex-1 bg-[#171a20] flex flex-col min-h-0"
     >
       <input
         ref={vfxJsonInputRef}

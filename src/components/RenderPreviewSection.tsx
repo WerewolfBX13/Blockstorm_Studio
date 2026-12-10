@@ -38,13 +38,10 @@ export const RenderPreviewSection: React.FC<RenderPreviewSectionProps> = ({
   const barBg = isViolet ? 'bg-violet-400' : 'bg-sky-400';
 
   return (
-    <section
-      className="space-y-2.5"
-      data-guide="Render Preview | Captures the 3D viewport simulation directly as a .webm video preview clip alongside your JSON export."
-    >
+    <section className="space-y-2.5">
       <div className="flex items-center justify-between">
         <h3 className="text-xs font-semibold text-slate-100">Render Preview</h3>
-        <span className={`text-[10px] font-mono ${badgeText}`}>.webm</span>
+        <span className={`text-[10px] font-mono ${badgeText}`}>.mp4 / .webm</span>
       </div>
 
       <div className="grid grid-cols-2 gap-1 bg-[#121418] p-1 rounded border border-white/10">
@@ -82,7 +79,7 @@ export const RenderPreviewSection: React.FC<RenderPreviewSectionProps> = ({
           onChange={(e) => onToggleIncludeJson(e.target.checked)}
           className={accentCheckbox}
         />
-        <span>Save {jsonExtLabel} along with WebM</span>
+        <span>Save {jsonExtLabel} along with video</span>
       </label>
 
       {isRecording ? (
@@ -96,7 +93,7 @@ export const RenderPreviewSection: React.FC<RenderPreviewSectionProps> = ({
             <span>
               {cycleMode === 'cycle'
                 ? `Recording ${Math.round(progress * 100)}% (Stop)`
-                : 'Stop & Save WebM'}
+                : 'Stop & Save Video'}
             </span>
           </button>
           {cycleMode === 'cycle' && (
@@ -115,7 +112,7 @@ export const RenderPreviewSection: React.FC<RenderPreviewSectionProps> = ({
           className={`w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${primaryBtnClass}`}
         >
           <Video className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Render Preview (.webm)</span>
+          <span>Render Video Preview</span>
         </button>
       )}
     </section>

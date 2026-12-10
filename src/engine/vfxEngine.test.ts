@@ -29,6 +29,10 @@ import { createInitialProjectState } from './presets';
 import { ParticleSimulationEngine } from './particleKinematics';
 import { computeVfxFadeParams } from './vfxFade';
 import {
+  getVfxFragmentShaderForArchetype,
+  getVfxVertexShaderForArchetype,
+} from './vfxShaders';
+import {
   buildAuraMantleGeometry,
   buildMegaDashShellGeometry,
   buildSpikyImpactRingGeometry,
@@ -1185,3 +1189,35 @@ test('Geyser and Geyser (Directional) expose height defaults, clamp height, and 
   assert.equal(gfdParsed.archetype, 'geyser_flames_directional');
   assert.equal(gfdParsed.shape.height, 5.6);
 });
+
+test('getVfxVertexShaderForArchetype and getVfxFragmentShaderForArchetype prune unused branches and heavy helpers', () => {
+  const sampleArchetypes = [0, 2, 3, 10, 17, 20, 23, 30, 56, 79, 101, 120];
+  for (const arch of sampleArchetypes) {
+    const vert = getVfxVertexShaderForArchetype(arch);
+    const frag = getVfxFragmentShaderForArchetype(arch);
+    assert.ok(vert.includes('gl_Position = projectionMatrix * viewMatrix * worldPosition;'), `vert missing gl_Position for arch ${arch}`);
+    assert.ok(frag.includes('void main()'), `frag missing main() for arch ${arch}`);
+    assert.ok(frag.includes('gl_FragColor'), `frag missing gl_FragColor for arch ${arch}`);
+    // Verify balanced braces
+    const vertOpens = (vert.match(/\{/g) || []).length;
+    const vertCloses = (vert.match(/\}/g) || []).length;
+    assert.equal(vertOpens, vertCloses, `unbalanced braces in vert arch ${arch}`);
+    const fragOpens = (frag.match(/\{/g) || []).length;
+    const fragCloses = (frag.match(/\}/g) || []).length;
+    assert.equal(fragOpens, fragCloses, `unbalanced braces in frag arch ${arch}`);
+  }
+
+  // Non-hex archetypes must prune hexGrid/hexEdgeDistance helpers
+  const fireFrag = getVfxFragmentShaderForArchetype(3);
+  assert.equal(fireFrag.includes('vec4 hexGrid('), false);
+  assert.equal(fireFrag.includes('float fbm3('), false);
+  // Hex shield archetype (0) retains hexGrid helper
+  const hexFrag = getVfxFragmentShaderForArchetype(0);
+  assert.equal(hexFrag.includes('vec4 hexGrid('), true);
+
+  // Laser beam vertex (10) prunes vFbm3; crater nuke (79) and tornado (17) retain it
+  assert.equal(getVfxVertexShaderForArchetype(10).includes('vFbm3('), false);
+  assert.equal(getVfxVertexShaderForArchetype(17).includes('vFbm3('), true);
+  assert.equal(getVfxVertexShaderForArchetype(79).includes('vFbm3('), true);
+});
+

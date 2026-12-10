@@ -2940,12 +2940,35 @@ const PUFF_FRAGMENT_SHADER = `
 `;
 
 const vfxFragShaderCache = new Map<number, string>();
+const vfxVertShaderCache = new Map<number, string>();
+
 let parsedFragParts: {
   head: string;
   tail: string;
   fallback: string;
   bodies: Map<number, string>;
 } | null = null;
+
+function stripGlslFunctionBlock(src: string, fnSignatureStart: string): string {
+  const idx = src.indexOf(fnSignatureStart);
+  if (idx === -1) return src;
+  const openBrace = src.indexOf('{', idx);
+  if (openBrace === -1) return src;
+  let depth = 0;
+  let end = openBrace;
+  for (; end < src.length; end++) {
+    if (src[end] === '{') depth++;
+    else if (src[end] === '}') {
+      depth--;
+      if (depth === 0) {
+        end++;
+        break;
+      }
+    }
+  }
+  while (end < src.length && (src[end] === '\n' || src[end] === '\r')) end++;
+  return src.slice(0, idx) + src.slice(end);
+}
 
 function ensureParsedVfxFragParts() {
   if (parsedFragParts) return parsedFragParts;
@@ -3010,10 +3033,143 @@ function ensureParsedVfxFragParts() {
   return parsedFragParts;
 }
 
+let parsedVertParts: {
+  head: string;
+  tail: string;
+  billowSet: Set<number>;
+  billowBlock: string;
+  branches: Map<number, string>;
+} | null = null;
+
+function ensureParsedVfxVertParts() {
+  if (parsedVertParts) return parsedVertParts;
+  const startMarker = '    vec3 pos = position;\n';
+  const endMarker = '\n    vec4 worldPosition = modelMatrix * vec4(pos, 1.0);';
+  const startIdx = VFX_VERTEX_SHADER.indexOf(startMarker);
+  const endIdx = VFX_VERTEX_SHADER.indexOf(endMarker);
+
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    parsedVertParts = {
+      head: '',
+      tail: '',
+      billowSet: new Set(),
+      billowBlock: '',
+      branches: new Map(),
+    };
+    return parsedVertParts;
+  }
+
+  const head = VFX_VERTEX_SHADER.slice(0, startIdx + startMarker.length);
+  const middle = VFX_VERTEX_SHADER.slice(startIdx + startMarker.length, endIdx);
+  const tail = VFX_VERTEX_SHADER.slice(endIdx);
+
+  const billowSet = new Set<number>();
+  const billowMarker = '    bool isOrganicBillow =';
+  const billowIdx = middle.indexOf(billowMarker);
+  if (billowIdx !== -1) {
+    const semiIdx = middle.indexOf(';', billowIdx);
+    const billowDecl = middle.slice(billowIdx, semiIdx);
+    for (const m of billowDecl.matchAll(/uArchetype == (\d+)\.0/g)) {
+      billowSet.add(Number(m[1]));
+    }
+  }
+
+  const billowBlock = `
+    if (uBillow > 0.01) {
+      float tRate = uTime * (0.9 + abs(uScrollSpeed) * 0.35);
+      float billowNoise = vFbm3(pos * 2.3 + vec3(0.0, -tRate, tRate * 0.4)) - 0.48;
+      pos += normal * billowNoise * uBillow * (0.38 + 0.14 * uTurbulence);
+    }
+`;
+
+  const branches = new Map<number, string>();
+  const branchStart = middle.indexOf('    // Archetype-specific organic motion\n');
+  if (branchStart !== -1) {
+    const lines = middle.slice(branchStart).split('\n');
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (/^    if \(/.test(line) && line.endsWith('{')) {
+        let depth = 0;
+        let currentCondLine = line;
+        let currentBody: string[] = [];
+        const flushClause = (condLine: string, bodyLines: string[]) => {
+          const normalizedHead = condLine.replace(/^    \} else if \(/, '    if (');
+          const matches = [...condLine.matchAll(/uArchetype == (\d+)\.0/g)];
+          if (matches.length === 0) return;
+          const clauseText =
+            normalizedHead + '\n' + bodyLines.join('\n') + '\n    }\n';
+          for (const m of matches) {
+            branches.set(Number(m[1]), clauseText);
+          }
+        };
+        for (; i < lines.length; i++) {
+          const cur = lines[i];
+          if (cur === currentCondLine) {
+            depth = 1;
+            continue;
+          }
+          if (/^    \} else if \(/.test(cur) && depth === 1 && cur.endsWith('{')) {
+            flushClause(currentCondLine, currentBody);
+            currentCondLine = cur;
+            currentBody = [];
+            continue;
+          }
+          for (let c = 0; c < cur.length; c++) {
+            if (cur[c] === '{') depth++;
+            else if (cur[c] === '}') depth--;
+          }
+          if (depth === 0) {
+            flushClause(currentCondLine, currentBody);
+            i++;
+            break;
+          }
+          currentBody.push(cur);
+        }
+      } else {
+        i++;
+      }
+    }
+  }
+
+  parsedVertParts = { head, tail, billowSet, billowBlock, branches };
+  return parsedVertParts;
+}
+
+/**
+ * Returns a compact cached GLSL vertex shader containing ONLY the active
+ * archetype's displacement branch and stripping 3D FBM noise when unused.
+ */
+export function getVfxVertexShaderForArchetype(archetypeIndex: number): string {
+  const key = Math.round(archetypeIndex);
+  const cached = vfxVertShaderCache.get(key);
+  if (cached) return cached;
+
+  const parts = ensureParsedVfxVertParts();
+  if (!parts.head && !parts.tail) {
+    vfxVertShaderCache.set(key, VFX_VERTEX_SHADER);
+    return VFX_VERTEX_SHADER;
+  }
+
+  const billowCode = parts.billowSet.has(key) ? parts.billowBlock : '';
+  const branchCode = parts.branches.get(key) ?? '';
+  const activeLogic = billowCode + branchCode;
+
+  let head = parts.head;
+  if (!activeLogic.includes('vFbm3')) {
+    head = stripGlslFunctionBlock(head, '  float vFbm3(');
+    head = stripGlslFunctionBlock(head, '  float vNoise3(');
+    head = stripGlslFunctionBlock(head, '  float vHash31(');
+  }
+
+  const shader = head + activeLogic + parts.tail;
+  vfxVertShaderCache.set(key, shader);
+  return shader;
+}
+
 /**
  * Returns a compact (~200-line) cached GLSL fragment shader containing ONLY the
- * active archetype's branch. Prevents GPU driver TDR / multi-minute ANGLE/FXC
- * uber-shader compilation hangs when switching to Blockstorm VFX mode.
+ * active archetype's branch and pruning unused heavy helpers (3D FBM, hexGrid).
  */
 export function getVfxFragmentShaderForArchetype(archetypeIndex: number): string {
   const key = Math.round(archetypeIndex);
@@ -3027,7 +3183,18 @@ export function getVfxFragmentShaderForArchetype(archetypeIndex: number): string
   }
 
   const body = parts.bodies.get(key) ?? parts.fallback;
-  const shader = parts.head + body + parts.tail;
+  let head = parts.head;
+  if (!body.includes('fbm3(') && !body.includes('noise3(')) {
+    head = stripGlslFunctionBlock(head, '  float fbm3(');
+    head = stripGlslFunctionBlock(head, '  float noise3(');
+    head = stripGlslFunctionBlock(head, '  float hash31(');
+  }
+  if (!body.includes('hexGrid(') && !body.includes('hexEdgeDistance(')) {
+    head = stripGlslFunctionBlock(head, '  vec4 hexGrid(');
+    head = stripGlslFunctionBlock(head, '  float hexEdgeDistance(');
+  }
+
+  const shader = head + body + parts.tail;
   vfxFragShaderCache.set(key, shader);
   return shader;
 }
@@ -3082,7 +3249,7 @@ export function createVfxShaderMaterial(
       uHitDist: { value: 100 },
       uBlendMode: { value: initial?.blendMode === 'alpha_cutout' ? 1 : initial?.blendMode === 'translucent' ? 2 : 0 },
     },
-    vertexShader: VFX_VERTEX_SHADER,
+    vertexShader: getVfxVertexShaderForArchetype(initArch),
     fragmentShader: getVfxFragmentShaderForArchetype(initArch),
     transparent: true,
     depthWrite: false,

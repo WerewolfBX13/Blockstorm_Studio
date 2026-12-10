@@ -83,7 +83,7 @@ export const BlockstormSettingsModal: React.FC<BlockstormSettingsModalProps> = (
     >
       <div className="w-full max-w-lg rounded-xl bg-[#171a20] border border-white/15 shadow-2xl overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3 bg-[#14171d]">
+        <div className="px-4 sm:px-5 py-3 border-b border-white/10 flex items-center justify-between gap-3 bg-[#14171d] shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-7 h-7 rounded-md bg-violet-500/20 border border-violet-400/40 flex items-center justify-center text-violet-300">
               <Settings className="w-4 h-4" aria-hidden="true" />
@@ -96,11 +96,7 @@ export const BlockstormSettingsModal: React.FC<BlockstormSettingsModalProps> = (
                 Blockstorm Particle Settings
               </h2>
               <p className="text-[11px] text-slate-400">
-                Global viewport overrides across all VFX presets &middot; Press{' '}
-                <kbd className="px-1 py-0.2 rounded bg-white/10 text-slate-200 font-mono text-[10px]">
-                  ESC
-                </kbd>{' '}
-                to toggle
+                Global viewport overrides across all VFX presets
               </p>
             </div>
           </div>
@@ -108,14 +104,14 @@ export const BlockstormSettingsModal: React.FC<BlockstormSettingsModalProps> = (
             type="button"
             aria-label="Close Blockstorm Particle Settings"
             onClick={onClose}
-            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-3.5 max-h-[75vh] overflow-y-auto">
+        <div className="p-4 sm:p-5 space-y-3.5 max-h-[70dvh] overflow-y-auto">
           <OverrideSegmented
             label="Emissive HDR Bloom"
             description="Globally force GPU UnrealBloom post-processing on or off for every preset."
