@@ -407,7 +407,7 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
   return (
     <aside
       aria-label="Blockstorm VFX Controls"
-      className="w-[340px] shrink-0 bg-[#171a20] border-r border-white/10 flex flex-col min-h-0"
+      className="w-full lg:w-[340px] shrink-0 bg-[#171a20] lg:border-r border-white/10 flex flex-col min-h-0"
     >
       <input
         ref={eventFileInputRef}

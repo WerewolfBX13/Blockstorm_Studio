@@ -343,7 +343,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   return (
     <aside
       aria-label="Particle Simulation Controls"
-      className="w-[340px] shrink-0 bg-[#171a20] border-r border-white/10 flex flex-col min-h-0"
+      className="w-full lg:w-[340px] shrink-0 bg-[#171a20] lg:border-r border-white/10 flex flex-col min-h-0"
     >
       {/* Hidden file input for Event SFX / Particle Imports */}
       <input

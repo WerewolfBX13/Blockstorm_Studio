@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen } from 'lucide-react';
+import { BookOpen, Download, Eye, Palette, SlidersHorizontal } from 'lucide-react';
 import { createInitialProjectState } from './engine/presets';
 import { generateSnowstormJson } from './engine/snowstormExport';
 import { renameParticleIdentifier } from './engine/stateRules';
@@ -100,6 +100,7 @@ export default function App() {
   const [recordIncludeJson, setRecordIncludeJson] = useState(true);
   const [recordCycleMode, setRecordCycleMode] = useState<'cycle' | 'manual'>('cycle');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'viewport' | 'controls' | 'palette'>('viewport');
   const [globalSettings, setGlobalSettings] = useState<BlockstormGlobalSettings>(() =>
     loadInitialGlobalSettings()
   );
@@ -442,7 +443,7 @@ export default function App() {
         <div
           role="note"
           data-testid="guide-hud-card"
-          className={`pointer-events-none fixed bottom-20 left-[356px] z-30 w-80 rounded-lg border px-3.5 py-2.5 shadow-2xl bg-[#171a20] ${
+          className={`pointer-events-none fixed bottom-20 left-4 lg:left-[356px] z-30 max-w-[calc(100vw-2rem)] w-80 rounded-lg border px-3.5 py-2.5 shadow-2xl bg-[#171a20] ${
             isVfx ? 'border-violet-400/70' : 'border-sky-400/70'
           }`}
         >
@@ -463,28 +464,61 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {isVfx ? (
-          <VfxLeftSidebar
-            state={vfxState}
-            particleLibrary={particleLibrary}
-            vfxLibrary={vfxLibrary}
-            onChangeState={setVfxState}
-            onRegisterLibraryParticle={registerLibraryParticle}
-            onRegisterLibraryVfx={registerLibraryVfx}
-            recentEvents={recentVfxEvents}
-            unlockParameters={globalSettings.unlockParameters}
-          />
-        ) : (
-          <LeftSidebar
-            state={state}
-            particleLibrary={particleLibrary}
-            onChangeState={setState}
-            onRegisterLibraryParticle={registerLibraryParticle}
-            recentEvents={recentEvents}
-          />
-        )}
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        {/* Left Sidebar (Controls) */}
+        <div
+          className={`min-h-0 ${
+            mobileTab === 'controls'
+              ? 'fixed inset-0 z-40 bg-[#171a20] flex flex-col lg:static lg:inset-auto lg:z-auto lg:flex'
+              : 'hidden lg:flex flex-col'
+          }`}
+        >
+          {/* Mobile Header when in Controls tab */}
+          <div className="lg:hidden h-11 shrink-0 bg-[#14171d] border-b border-white/10 px-4 flex items-center justify-between sticky top-0 z-10">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-violet-400" aria-hidden="true" />
+              <span className="text-xs font-bold text-slate-100">
+                {isVfx ? 'VFX Presets & Controls' : 'Particle Controls'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileTab('viewport')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs text-slate-200 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+              <span>Back to 3D View</span>
+            </button>
+          </div>
 
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+            {isVfx ? (
+              <VfxLeftSidebar
+                state={vfxState}
+                particleLibrary={particleLibrary}
+                vfxLibrary={vfxLibrary}
+                onChangeState={setVfxState}
+                onRegisterLibraryParticle={registerLibraryParticle}
+                onRegisterLibraryVfx={registerLibraryVfx}
+                recentEvents={recentVfxEvents}
+                unlockParameters={globalSettings.unlockParameters}
+              />
+            ) : (
+              <LeftSidebar
+                state={state}
+                particleLibrary={particleLibrary}
+                onChangeState={setState}
+                onRegisterLibraryParticle={registerLibraryParticle}
+                recentEvents={recentEvents}
+              />
+            )}
+          </div>
+
+          {/* Padding buffer at bottom for mobile nav bar */}
+          <div className="lg:hidden h-16 shrink-0" aria-hidden="true" />
+        </div>
+
+        {/* 3D Viewport - Always mounted to preserve WebGL context and animations */}
         <Viewport3D
           editorMode={editorMode}
           state={state}
@@ -498,42 +532,134 @@ export default function App() {
           onViewportReady={handleViewportReady}
         />
 
-        {isVfx ? (
-          <VfxRightSidebar
-            state={vfxState}
-            vfxLibrary={vfxLibrary}
-            onChangeState={setVfxState}
-            onImportVfx={handleImportVfx}
-            onSaveVfxJson={handleDownloadJson}
-            onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
-            isRecordingPreview={isRecordingPreview}
-            recordingProgress={recordingProgress}
-            recordIncludeJson={recordIncludeJson}
-            recordCycleMode={recordCycleMode}
-            onToggleRecordIncludeJson={setRecordIncludeJson}
-            onChangeRecordCycleMode={setRecordCycleMode}
-            onStartRenderPreview={handleStartRenderPreview}
-            onStopRenderPreview={handleStopRenderPreview}
-          />
-        ) : (
-          <RightSidebar
-            state={state}
-            particleLibrary={particleLibrary}
-            onChangeState={setState}
-            onImportParticle={handleImportParticle}
-            onSaveJson={handleDownloadJson}
-            onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
-            isRecordingPreview={isRecordingPreview}
-            recordingProgress={recordingProgress}
-            recordIncludeJson={recordIncludeJson}
-            recordCycleMode={recordCycleMode}
-            onToggleRecordIncludeJson={setRecordIncludeJson}
-            onChangeRecordCycleMode={setRecordCycleMode}
-            onStartRenderPreview={handleStartRenderPreview}
-            onStopRenderPreview={handleStopRenderPreview}
-          />
-        )}
+        {/* Right Sidebar (Palette & Export) */}
+        <div
+          className={`min-h-0 ${
+            mobileTab === 'palette'
+              ? 'fixed inset-0 z-40 bg-[#171a20] flex flex-col lg:static lg:inset-auto lg:z-auto lg:flex'
+              : 'hidden lg:flex flex-col'
+          }`}
+        >
+          {/* Mobile Header when in Palette tab */}
+          <div className="lg:hidden h-11 shrink-0 bg-[#14171d] border-b border-white/10 px-4 flex items-center justify-between sticky top-0 z-10">
+            <div className="flex items-center gap-2">
+              <Palette className="w-4 h-4 text-violet-400" aria-hidden="true" />
+              <span className="text-xs font-bold text-slate-100">
+                {isVfx ? 'Shader Colors & Export' : 'Textures & Sounds'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileTab('viewport')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs text-slate-200 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+              <span>Back to 3D View</span>
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+            {isVfx ? (
+              <VfxRightSidebar
+                state={vfxState}
+                vfxLibrary={vfxLibrary}
+                onChangeState={setVfxState}
+                onImportVfx={handleImportVfx}
+                onSaveVfxJson={handleDownloadJson}
+                onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
+                isRecordingPreview={isRecordingPreview}
+                recordingProgress={recordingProgress}
+                recordIncludeJson={recordIncludeJson}
+                recordCycleMode={recordCycleMode}
+                onToggleRecordIncludeJson={setRecordIncludeJson}
+                onChangeRecordCycleMode={setRecordCycleMode}
+                onStartRenderPreview={handleStartRenderPreview}
+                onStopRenderPreview={handleStopRenderPreview}
+              />
+            ) : (
+              <RightSidebar
+                state={state}
+                particleLibrary={particleLibrary}
+                onChangeState={setState}
+                onImportParticle={handleImportParticle}
+                onSaveJson={handleDownloadJson}
+                onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
+                isRecordingPreview={isRecordingPreview}
+                recordingProgress={recordingProgress}
+                recordIncludeJson={recordIncludeJson}
+                recordCycleMode={recordCycleMode}
+                onToggleRecordIncludeJson={setRecordIncludeJson}
+                onChangeRecordCycleMode={setRecordCycleMode}
+                onStartRenderPreview={handleStartRenderPreview}
+                onStopRenderPreview={handleStopRenderPreview}
+              />
+            )}
+          </div>
+
+          {/* Padding buffer at bottom for mobile nav bar */}
+          <div className="lg:hidden h-16 shrink-0" aria-hidden="true" />
+        </div>
       </div>
+
+      {/* Mobile Bottom Navigation Bar in Thumb Zone (< 1024px) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-[#14171d]/95 backdrop-blur-md border-t border-white/15 flex items-center justify-around px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      >
+        <button
+          type="button"
+          onClick={() => setMobileTab('viewport')}
+          className={`flex flex-col items-center justify-center py-1 px-3 rounded-lg min-w-[64px] min-h-[44px] transition-colors cursor-pointer ${
+            mobileTab === 'viewport'
+              ? isVfx
+                ? 'text-violet-300 font-semibold'
+                : 'text-sky-300 font-semibold'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Eye className="w-5 h-5 mb-0.5" aria-hidden="true" />
+          <span className="text-[10px]">3D View</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobileTab('controls')}
+          className={`flex flex-col items-center justify-center py-1 px-3 rounded-lg min-w-[64px] min-h-[44px] transition-colors cursor-pointer ${
+            mobileTab === 'controls'
+              ? isVfx
+                ? 'text-violet-300 font-semibold'
+                : 'text-sky-300 font-semibold'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <SlidersHorizontal className="w-5 h-5 mb-0.5" aria-hidden="true" />
+          <span className="text-[10px]">Controls</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobileTab('palette')}
+          className={`flex flex-col items-center justify-center py-1 px-3 rounded-lg min-w-[64px] min-h-[44px] transition-colors cursor-pointer ${
+            mobileTab === 'palette'
+              ? isVfx
+                ? 'text-violet-300 font-semibold'
+                : 'text-sky-300 font-semibold'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Palette className="w-5 h-5 mb-0.5" aria-hidden="true" />
+          <span className="text-[10px]">Palette</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleDownloadJson}
+          className="flex flex-col items-center justify-center py-1 px-3 rounded-lg min-w-[64px] min-h-[44px] text-slate-300 hover:text-white transition-colors cursor-pointer"
+        >
+          <Download className="w-5 h-5 mb-0.5 text-emerald-400" aria-hidden="true" />
+          <span className="text-[10px] text-emerald-300 font-medium">Save</span>
+        </button>
+      </nav>
 
       <ExportModal
         isOpen={modalState.open}

@@ -425,6 +425,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
 
     canvasElRef.current = renderer.domElement;
+    renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
     onViewportReadyRef.current?.({
       getCanvas: () => canvasElRef.current,
@@ -1865,7 +1866,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   return (
     <main
       aria-label="3D Particle Simulation Viewport"
-      className="flex-1 min-w-0 relative bg-[#111318] flex flex-col overflow-hidden"
+      className="flex-1 min-w-0 relative bg-[#111318] flex flex-col overflow-hidden touch-none"
       data-testid="viewport-canvas-wrap"
       data-editor-mode={editorMode}
       data-particle-count={activeCount}
@@ -1930,7 +1931,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       </div>
 
       {/* Dedicated WebGL Mount Container */}
-      <div ref={mountRef} className="w-full h-full flex-1" />
+      <div ref={mountRef} className="w-full h-full flex-1 touch-none" />
 
       {/* Split-Screen Pane Corner Badges */}
       {state.viewMode !== 'default' && (
@@ -1974,7 +1975,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       <div
         role="toolbar"
         aria-label="Viewport Playback and Gizmo Controls"
-        className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-nowrap items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#171a20]/95 border border-white/15 shadow-2xl max-w-[97%] overflow-x-auto"
+        className="absolute bottom-20 lg:bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-nowrap items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#171a20]/95 border border-white/15 shadow-2xl max-w-[97%] overflow-x-auto pb-[max(0.25rem,env(safe-area-inset-bottom))]"
       >
         {/* Loop Mode & Play Once */}
         <button

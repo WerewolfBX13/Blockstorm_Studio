@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "Blockstorm Studio",
+  "short_name": "Blockstorm",
+  "description": "Mobile 3D particle & VFX shader designer for Minecraft and Blockbench.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#121418",
+  "background_color": "#121418",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
