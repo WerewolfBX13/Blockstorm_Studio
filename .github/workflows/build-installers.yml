@@ -16,7 +16,7 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   ACTIONS_RUNNER_FORCED_NODE_VERSION: 'node24'
@@ -79,13 +79,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
-      - name: Install dependencies
-        run: npm ci || npm install
-
-      - name: Build production web bundle
-        run: npm run build
+      - name: Download web dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: blockstorm-web-dist
+          path: dist
 
       - name: Install Electron & electron-builder
         run: npm install --no-save electron electron-builder
@@ -121,18 +120,18 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
-      - name: Setup Java 17
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: Install dependencies & build web bundle
-        run: |
-          npm ci || npm install
-          npm run build
+      - name: Download web dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: blockstorm-web-dist
+          path: dist
 
       - name: Initialize Capacitor Android project
         run: |
@@ -176,12 +175,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
-      - name: Install dependencies & build web bundle
-        run: |
-          npm ci || npm install
-          npm run build
+      - name: Download web dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: blockstorm-web-dist
+          path: dist
 
       - name: Initialize Capacitor iOS project
         run: |
@@ -213,26 +212,3 @@ jobs:
           name: blockstorm-ios-ipa
           path: release-mobile/Blockstorm-Studio-ios-unsigned.ipa
           retention-days: 30
-
-  publish-release:
-    name: Publish GitHub Release
-    needs: [verify-and-web, build-desktop, build-android, build-ios]
-    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.verify-and-web.result == 'success' && needs.build-desktop.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Collect release files
-        run: |
-          mkdir -p release-files
-          find artifacts -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.apk" -o -name "*.ipa" \) -exec cp {} release-files/ \;
-          ls -lh release-files
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-files/*
-          generate_release_notes: true

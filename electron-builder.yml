@@ -43,6 +43,8 @@ mac:
 linux:
   icon: src/assets/icon.png
   category: Graphics
+  maintainer: Blockstorm Studio <support@blockstorm.studio>
+  desktopName: blockstorm-studio
   artifactName: Blockstorm-Studio-${version}-linux-${arch}.${ext}
   target:
     - target: AppImage

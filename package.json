@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "description": "Offline Snowstorm-compatible 3D particle designer for Blockbench and Minecraft",
-  "author": "Blockstorm Studio",
+  "author": "Blockstorm Studio <support@blockstorm.studio>",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
