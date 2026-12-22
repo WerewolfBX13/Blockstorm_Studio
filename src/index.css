@@ -60,45 +60,72 @@ label {
   image-rendering: crisp-edges;
 }
 
-/* Touch-friendly range input styling for iOS & Android */
+/* Rectangular slider styling across desktop & touch devices */
 input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
   accent-color: #38bdf8;
   touch-action: pan-x;
   min-height: 24px;
   background: transparent;
+  border-radius: 0;
+}
+
+input[type='range']:focus {
+  outline: none;
 }
 
 input[type='range']::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 9999px;
+  height: 8px;
+  border-radius: 0;
   background: #121418;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 9999px;
+  width: 14px;
+  height: 20px;
+  border-radius: 0;
   background: #38bdf8;
-  border: 2px solid #0f172a;
+  border: 1px solid #0b1120;
   margin-top: -7px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
 input[type='range'].accent-violet-400::-webkit-slider-thumb {
   background: #a78bfa;
 }
 
+input[type='range']::-moz-range-track {
+  height: 8px;
+  border-radius: 0;
+  background: #121418;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
 input[type='range']::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 9999px;
+  width: 14px;
+  height: 20px;
+  border-radius: 0;
   background: #38bdf8;
-  border: 2px solid #0f172a;
+  border: 1px solid #0b1120;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
 input[type='range'].accent-violet-400::-moz-range-thumb {
   background: #a78bfa;
+}
+
+/* Hide browser-native number spin arrows so custom - / + buttons stay clean */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }

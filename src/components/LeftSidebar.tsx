@@ -28,6 +28,7 @@ import {
   toggleCustomNoRepeat,
   updateEmissionSetting,
   updatePhysicsRule,
+  updateSpeedSetting,
 } from '../engine/stateRules';
 import {
   Upload,
@@ -40,10 +41,12 @@ import {
   ArrowDownLeft,
   ArrowDownRight,
   Search,
+  Unlock,
   X,
   Layers,
   Compass,
 } from 'lucide-react';
+import { NumericInputWithSteppers } from './NumericInputWithSteppers';
 
 interface LeftSidebarProps {
   state: ParticleProjectState;
@@ -51,6 +54,8 @@ interface LeftSidebarProps {
   onChangeState: (updater: (prev: ParticleProjectState) => ParticleProjectState) => void;
   onRegisterLibraryParticle?: (cfg: ParticleProjectState) => void;
   recentEvents: string[];
+  unlockParameters?: boolean;
+  onToggleUnlockParameters?: (next: boolean) => void;
 }
 
 const TABS: { id: LeftSidebarTab; label: string }[] = [
@@ -71,6 +76,8 @@ interface NumberSliderProps {
   unit?: string;
   hint?: string;
   guide?: string;
+  unlockMax?: boolean;
+  integer?: boolean;
   onChange: (val: number) => void;
 }
 
@@ -84,41 +91,47 @@ const NumberSlider: React.FC<NumberSliderProps> = ({
   unit = '',
   hint,
   guide,
+  unlockMax = false,
+  integer = false,
   onChange,
-}) => (
-  <div className="space-y-1" data-guide={guide}>
-    <div className="flex items-center justify-between gap-2">
-      <label htmlFor={id} className="text-xs font-medium text-slate-200">
-        {label}
-      </label>
-      <div className="flex items-center gap-1">
-        <input
+}) => {
+  const numMin = unlockMax && min < 0 ? -999 : min;
+  const numMax = unlockMax ? (max >= 999 ? 10000 : 999) : max;
+  const sliderVal = Math.min(max, Math.max(min, value));
+  return (
+    <div className="space-y-1" data-guide={guide}>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="text-xs font-medium text-slate-200">
+          {label}
+        </label>
+        <NumericInputWithSteppers
           id={`${id}-num`}
-          aria-label={`${label} numeric value`}
-          type="number"
-          min={min}
-          max={max}
-          step={step}
+          ariaLabel={`${label} numeric value`}
           value={value}
-          onChange={(e) => onChange(parseFloat(e.target.value) || min)}
-          className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border border-white/10 rounded text-slate-100 focus:outline-none focus:border-sky-400"
+          min={numMin}
+          max={numMax}
+          step={step}
+          unit={unit}
+          accent="sky"
+          highlightUnlocked={Boolean(unlockMax && (value > max || value < min))}
+          integer={integer || (Number.isInteger(step) && step >= 1)}
+          onChange={onChange}
         />
-        {unit && <span className="text-[11px] text-slate-400 font-mono w-3">{unit}</span>}
       </div>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={sliderVal}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="w-full h-2 bg-transparent rounded-none cursor-pointer"
+      />
+      {hint && <p className="text-[11px] text-slate-400 leading-tight">{hint}</p>}
     </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="w-full h-1.5 bg-[#121418] rounded-lg cursor-pointer"
-    />
-    {hint && <p className="text-[11px] text-slate-400 leading-tight">{hint}</p>}
-  </div>
-);
+  );
+};
 
 interface YesNoSwitchProps {
   id: string;
@@ -200,6 +213,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onChangeState,
   onRegisterLibraryParticle,
   recentEvents,
+  unlockParameters = false,
+  onToggleUnlockParameters,
 }) => {
   const [presetSearch, setPresetSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<PresetCategory>('All');
@@ -639,9 +654,92 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
             {/* Emission & Lifetime Controls */}
             <section className="space-y-3">
-              <h2 className="text-xs font-semibold text-slate-100">
-                Emission & Lifetime
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold text-slate-100">
+                  Emission & Lifetime
+                </h2>
+                {onToggleUnlockParameters && (
+                  <button
+                    type="button"
+                    data-testid="vanilla-unlock-params-toggle"
+                    aria-pressed={unlockParameters}
+                    onClick={() => onToggleUnlockParameters(!unlockParameters)}
+                    title="Unlock manual numeric inputs up to 999 while keeping default slider tracks"
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold border transition-colors cursor-pointer ${
+                      unlockParameters
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                        : 'bg-[#121418] border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/25'
+                    }`}
+                  >
+                    <Unlock className="w-3 h-3" aria-hidden="true" />
+                    <span>Unlock Parameters</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="bg-[#121418] border border-white/10 rounded-md px-3">
+                <YesNoSwitch
+                  id="emission-burst"
+                  label="Burst"
+                  description="Fires a simultaneous multi-particle batch instead of a steady stream."
+                  value={state.emission.burst}
+                  guide="Burst | Emits Burst Count particles together per interval (or a single simultaneous batch in Once mode)."
+                  onChange={(v) =>
+                    onChangeState((p) => ({
+                      ...p,
+                      emission: { ...p.emission, burst: v },
+                    }))
+                  }
+                />
+              </div>
+
+              <NumberSlider
+                id="burst-count"
+                label="Burst (+Count)"
+                value={state.emission.burstCount}
+                min={1}
+                max={200}
+                step={1}
+                integer
+                unlockMax={unlockParameters}
+                hint="Particles emitted per burst batch (up to Particle Amount)"
+                guide="Burst (+Count) | Number of particles spawned simultaneously per burst cycle."
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'burstCount', v, unlockParameters))
+                }
+              />
+
+              <NumberSlider
+                id="emission-scatter"
+                label="Scatter"
+                value={state.emission.scatter}
+                min={0}
+                max={10}
+                step={0.05}
+                unit="b"
+                unlockMax={unlockParameters}
+                hint="Spherical spatial + velocity dispersion around emitter"
+                guide="Scatter | Randomizes spawn position and initial direction radius around the emitter origin."
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'scatter', v, unlockParameters))
+                }
+              />
+
+              <NumberSlider
+                id="emission-jitter"
+                label="Jitter"
+                value={state.speed.jitter}
+                min={0}
+                max={10}
+                step={0.05}
+                unlockMax={unlockParameters}
+                hint="Continuous chaotic motion turbulence per frame"
+                guide="Jitter | Adds random chaotic velocity perturbation to active particles every simulation step."
+                onChange={(v) =>
+                  onChangeState((p) => updateSpeedSetting(p, 'jitter', v, unlockParameters))
+                }
+              />
+
               <NumberSlider
                 id="spawn-speed"
                 label="Spawn Speed"
@@ -650,9 +748,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={60}
                 step={0.1}
                 unit="s"
+                unlockMax={unlockParameters}
                 guide="Spawn Speed | Active emission window duration per cycle before Spawn Delay pauses or restarts."
                 onChange={(v) =>
-                  onChangeState((p) => updateEmissionSetting(p, 'spawnSpeed', v))
+                  onChangeState((p) => updateEmissionSetting(p, 'spawnSpeed', v, unlockParameters))
                 }
               />
               <NumberSlider
@@ -663,10 +762,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={60}
                 step={0.1}
                 unit="s"
+                unlockMax={unlockParameters}
                 hint="Delay between each particle spawn"
                 guide="Spawn Delay | Pause interval in seconds between consecutive particle spawns."
                 onChange={(v) =>
-                  onChangeState((p) => updateEmissionSetting(p, 'spawnDelay', v))
+                  onChangeState((p) => updateEmissionSetting(p, 'spawnDelay', v, unlockParameters))
                 }
               />
               <NumberSlider
@@ -677,9 +777,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={1000}
                 step={0.1}
                 unit="s"
+                unlockMax={unlockParameters}
                 guide="Particle Lifetime | How long each individual particle remains visible in the world before expiring."
                 onChange={(v) =>
-                  onChangeState((p) => updateEmissionSetting(p, 'particleLifetime', v))
+                  onChangeState((p) => updateEmissionSetting(p, 'particleLifetime', v, unlockParameters))
                 }
               />
               <NumberSlider
@@ -689,9 +790,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 min={1}
                 max={1000}
                 step={1}
+                integer
+                unlockMax={unlockParameters}
                 guide="Particle Amount | Maximum active simultaneous particles allowed from this emitter."
                 onChange={(v) =>
-                  onChangeState((p) => updateEmissionSetting(p, 'particleAmount', v))
+                  onChangeState((p) => updateEmissionSetting(p, 'particleAmount', v, unlockParameters))
                 }
               />
               <NumberSlider
@@ -701,9 +804,38 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 min={0.1}
                 max={1}
                 step={0.05}
-                guide="Particle Size | Billboard quad scale multiplier for rendered particles."
+                unlockMax={unlockParameters}
+                guide="Particle Size | Base billboard quad scale multiplier for rendered particles."
                 onChange={(v) =>
-                  onChangeState((p) => updateEmissionSetting(p, 'particleSize', v))
+                  onChangeState((p) => updateEmissionSetting(p, 'particleSize', v, unlockParameters))
+                }
+              />
+              <NumberSlider
+                id="initial-size"
+                label="Initial Size"
+                value={state.emission.initialSize}
+                min={0}
+                max={3}
+                step={0.05}
+                unit="x"
+                unlockMax={unlockParameters}
+                guide="Initial Size | Starting size multiplier applied when a particle spawns."
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'initialSize', v, unlockParameters))
+                }
+              />
+              <NumberSlider
+                id="end-size"
+                label="End Size"
+                value={state.emission.endSize}
+                min={0}
+                max={3}
+                step={0.05}
+                unit="x"
+                unlockMax={unlockParameters}
+                guide="End Size | Ending size multiplier interpolated smoothly toward particle death."
+                onChange={(v) =>
+                  onChangeState((p) => updateEmissionSetting(p, 'endSize', v, unlockParameters))
                 }
               />
               <NumberSlider
@@ -714,9 +846,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={5}
                 step={0.1}
                 unit="s"
+                unlockMax={unlockParameters}
                 guide="Fade In | Time in seconds for a freshly spawned particle to ramp from 0% to 100% opacity."
                 onChange={(v) =>
-                  onChangeState((p) => updateEmissionSetting(p, 'fadeIn', v))
+                  onChangeState((p) => updateEmissionSetting(p, 'fadeIn', v, unlockParameters))
                 }
               />
               <NumberSlider
@@ -727,9 +860,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={5}
                 step={0.1}
                 unit="s"
+                unlockMax={unlockParameters}
                 guide="Fade Out | Time before death during which a particle smoothly dissolves to transparent."
                 onChange={(v) =>
-                  onChangeState((p) => updateEmissionSetting(p, 'fadeOut', v))
+                  onChangeState((p) => updateEmissionSetting(p, 'fadeOut', v, unlockParameters))
                 }
               />
             </section>
@@ -738,11 +872,30 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
         {state.activeLeftTab === 'speed' && (
           <section className="space-y-4">
-            <div>
-              <h2 className="text-xs font-semibold text-slate-100">Speed Controls</h2>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Tune initial velocity, gravity, drag, swirl torque, and player facing vectors.
-              </p>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold text-slate-100">Speed Controls</h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Tune initial velocity, jitter, scatter, gravity, drag, swirl torque, and facing vectors.
+                </p>
+              </div>
+              {onToggleUnlockParameters && (
+                <button
+                  type="button"
+                  data-testid="vanilla-speed-unlock-toggle"
+                  aria-pressed={unlockParameters}
+                  onClick={() => onToggleUnlockParameters(!unlockParameters)}
+                  title="Unlock manual numeric inputs up to 999 while keeping default slider tracks"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold border transition-colors cursor-pointer shrink-0 ${
+                    unlockParameters
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                      : 'bg-[#121418] border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/25'
+                  }`}
+                >
+                  <Unlock className="w-3 h-3" aria-hidden="true" />
+                  <span>Unlock</span>
+                </button>
+              )}
             </div>
 
             <NumberSlider
@@ -753,12 +906,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               max={25}
               step={0.1}
               unit="b/s"
+              unlockMax={unlockParameters}
               guide="Initial Velocity | Launch speed in blocks per second along the emitter's chosen directions."
               onChange={(v) =>
-                onChangeState((p) => ({
-                  ...p,
-                  speed: { ...p.speed, initialSpeed: clamp(v, 0, 25) },
-                }))
+                onChangeState((p) => updateSpeedSetting(p, 'initialSpeed', v, unlockParameters))
               }
             />
             <NumberSlider
@@ -768,12 +919,37 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               min={0}
               max={10}
               step={0.05}
+              unlockMax={unlockParameters}
               guide="Speed Variance | Random +/- spread applied to each particle's starting speed."
               onChange={(v) =>
-                onChangeState((p) => ({
-                  ...p,
-                  speed: { ...p.speed, speedVariance: clamp(v, 0, 10) },
-                }))
+                onChangeState((p) => updateSpeedSetting(p, 'speedVariance', v, unlockParameters))
+              }
+            />
+            <NumberSlider
+              id="speed-tab-jitter"
+              label="Jitter"
+              value={state.speed.jitter}
+              min={0}
+              max={10}
+              step={0.05}
+              unlockMax={unlockParameters}
+              guide="Jitter | Continuous chaotic turbulence perturbing particle trajectories each frame."
+              onChange={(v) =>
+                onChangeState((p) => updateSpeedSetting(p, 'jitter', v, unlockParameters))
+              }
+            />
+            <NumberSlider
+              id="speed-tab-scatter"
+              label="Scatter"
+              value={state.emission.scatter}
+              min={0}
+              max={10}
+              step={0.05}
+              unit="b"
+              unlockMax={unlockParameters}
+              guide="Scatter | Spherical dispersion radius & spread applied at particle spawn."
+              onChange={(v) =>
+                onChangeState((p) => updateEmissionSetting(p, 'scatter', v, unlockParameters))
               }
             />
             <NumberSlider
@@ -783,13 +959,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               min={-20}
               max={20}
               step={0.1}
+              unlockMax={unlockParameters}
               hint="Negative pulls down toward ground; positive rises like smoke"
               guide="Gravity Acceleration | Vertical acceleration (blocks/s²). Negative values fall down; positive values float upward."
               onChange={(v) =>
-                onChangeState((p) => ({
-                  ...p,
-                  speed: { ...p.speed, gravity: clamp(v, -20, 20) },
-                }))
+                onChangeState((p) => updateSpeedSetting(p, 'gravity', v, unlockParameters))
               }
             />
             <NumberSlider
@@ -799,12 +973,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               min={0}
               max={10}
               step={0.05}
+              unlockMax={unlockParameters}
               guide="Air Drag / Friction | Exponential air resistance decelerating particles over their lifetime."
               onChange={(v) =>
-                onChangeState((p) => ({
-                  ...p,
-                  speed: { ...p.speed, drag: clamp(v, 0, 10) },
-                }))
+                onChangeState((p) => updateSpeedSetting(p, 'drag', v, unlockParameters))
               }
             />
             <NumberSlider
@@ -814,12 +986,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               min={0}
               max={15}
               step={0.1}
+              unlockMax={unlockParameters}
               guide="Spiral / Swirl Speed | Angular vortex spin pulling particles into orbital or tornado trajectories."
               onChange={(v) =>
-                onChangeState((p) => ({
-                  ...p,
-                  speed: { ...p.speed, swirlSpeed: clamp(v, 0, 15) },
-                }))
+                onChangeState((p) => updateSpeedSetting(p, 'swirlSpeed', v, unlockParameters))
               }
             />
 
@@ -837,9 +1007,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={60}
                 step={0.1}
                 unit="s"
+                unlockMax={unlockParameters}
                 guide="Spawn Speed | Emission cycle burst duration in seconds."
                 onChange={(v) =>
-                  onChangeState((p) => updateEmissionSetting(p, 'spawnSpeed', v))
+                  onChangeState((p) => updateEmissionSetting(p, 'spawnSpeed', v, unlockParameters))
                 }
               />
               <NumberSlider
@@ -850,9 +1021,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={60}
                 step={0.1}
                 unit="s"
+                unlockMax={unlockParameters}
                 guide="Spawn Delay | Delay interval between particle spawns."
                 onChange={(v) =>
-                  onChangeState((p) => updateEmissionSetting(p, 'spawnDelay', v))
+                  onChangeState((p) => updateEmissionSetting(p, 'spawnDelay', v, unlockParameters))
                 }
               />
             </div>
@@ -871,12 +1043,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={180}
                 step={1}
                 unit="°"
+                integer
+                unlockMax={unlockParameters}
                 guide="Facing Yaw | Horizontal aim direction used when Custom Directions -> Facing Direction is checked."
                 onChange={(v) =>
-                  onChangeState((p) => ({
-                    ...p,
-                    speed: { ...p.speed, facingYaw: clamp(v, -180, 180) },
-                  }))
+                  onChangeState((p) => updateSpeedSetting(p, 'facingYaw', v, unlockParameters))
                 }
               />
               <NumberSlider
@@ -887,12 +1058,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 max={90}
                 step={1}
                 unit="°"
+                integer
+                unlockMax={unlockParameters}
                 guide="Facing Pitch | Vertical aim angle used when Facing Direction is active."
                 onChange={(v) =>
-                  onChangeState((p) => ({
-                    ...p,
-                    speed: { ...p.speed, facingPitch: clamp(v, -90, 90) },
-                  }))
+                  onChangeState((p) => updateSpeedSetting(p, 'facingPitch', v, unlockParameters))
                 }
               />
             </div>
@@ -1461,6 +1631,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 min={0}
                 max={10}
                 step={1}
+                integer
+                unlockMax={unlockParameters}
                 hint="0 disables bounce-count filtering"
                 onChange={(v) =>
                   onChangeState((p) => ({
@@ -1469,7 +1641,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       ...p.events,
                       advanced: {
                         ...p.events.advanced,
-                        triggerOnBounceCount: Math.round(clamp(v, 0, 10)),
+                        triggerOnBounceCount: Math.round(clamp(v, 0, unlockParameters ? 999 : 10)),
                       },
                     },
                   }))
@@ -1504,30 +1676,31 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </div>
 
             <div
-              className="grid grid-cols-3 gap-2"
+              className="space-y-2"
               data-guide="World Position (XYZ) | Sets exact emitter origin coordinates in Minecraft blocks."
             >
               {(['x', 'y', 'z'] as const).map((axis) => (
-                <div key={axis} className="space-y-1">
+                <div key={axis} className="flex items-center justify-between gap-2">
                   <label
                     htmlFor={`locator-${axis}`}
-                    className="text-[11px] font-mono text-slate-300 uppercase block"
+                    className="text-[11px] font-mono text-slate-300 uppercase"
                   >
                     {axis} (Blocks)
                   </label>
-                  <input
+                  <NumericInputWithSteppers
                     id={`locator-${axis}`}
-                    type="number"
-                    step={0.1}
+                    ariaLabel={`Locator ${axis.toUpperCase()} blocks`}
                     value={state.location[axis]}
-                    onChange={(e) => {
-                      const val = parseFloat(e.target.value) || 0;
+                    min={-999}
+                    max={999}
+                    step={0.1}
+                    accent="sky"
+                    onChange={(val) =>
                       onChangeState((p) => ({
                         ...p,
                         location: { ...p.location, [axis]: val },
-                      }));
-                    }}
-                    className="w-full px-2 py-1.5 text-xs font-mono tabular-nums bg-[#121418] border border-white/15 rounded text-slate-100 focus:outline-none focus:border-sky-400"
+                      }))
+                    }
                   />
                 </div>
               ))}
@@ -1604,11 +1777,15 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     max={8.0}
                     step={0.1}
                     unit="b"
+                    unlockMax={unlockParameters}
                     guide="Orbit Radius | Distance in blocks from world center (0, 0) while orbiting."
                     onChange={(v) =>
                       onChangeState((p) => ({
                         ...p,
-                        location: { ...p.location, orbitRadius: clamp(v, 0.2, 8.0) },
+                        location: {
+                          ...p.location,
+                          orbitRadius: clamp(v, 0.2, unlockParameters ? 999 : 8.0),
+                        },
                       }))
                     }
                   />
@@ -1619,11 +1796,19 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     min={-12}
                     max={12}
                     step={0.2}
+                    unlockMax={unlockParameters}
                     guide="Orbit Speed | Angular speed in radians/second; negative reverses clockwise/counter-clockwise orbit."
                     onChange={(v) =>
                       onChangeState((p) => ({
                         ...p,
-                        location: { ...p.location, orbitSpeed: clamp(v, -12, 12) },
+                        location: {
+                          ...p.location,
+                          orbitSpeed: clamp(
+                            v,
+                            unlockParameters ? -999 : -12,
+                            unlockParameters ? 999 : 12
+                          ),
+                        },
                       }))
                     }
                   />
@@ -1669,27 +1854,28 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     Moves locator spawner along cardinal 3D axes
                   </p>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <label htmlFor="step-4-axis" className="text-[11px] text-slate-400">
                     Blocks
                   </label>
-                  <input
+                  <NumericInputWithSteppers
                     id="step-4-axis"
-                    type="number"
-                    min={0.1}
-                    max={100}
-                    step={0.1}
+                    ariaLabel="6-axis step size in blocks"
                     value={state.location.step4Axis}
-                    onChange={(e) =>
+                    min={0.1}
+                    max={unlockParameters ? 999 : 100}
+                    step={0.1}
+                    accent="sky"
+                    highlightUnlocked={Boolean(unlockParameters && state.location.step4Axis > 100)}
+                    onChange={(v) =>
                       onChangeState((p) => ({
                         ...p,
                         location: {
                           ...p.location,
-                          step4Axis: clamp(parseFloat(e.target.value) || 0.1, 0.1, 100),
+                          step4Axis: clamp(v, 0.1, unlockParameters ? 999 : 100),
                         },
                       }))
                     }
-                    className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border border-white/15 rounded text-slate-100"
                   />
                 </div>
               </div>
@@ -1727,27 +1913,28 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <h3 className="text-xs font-semibold text-slate-100">
                   World Direction (Corner Axis)
                 </h3>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <label htmlFor="step-corner-axis" className="text-[11px] text-slate-400">
                     Blocks
                   </label>
-                  <input
+                  <NumericInputWithSteppers
                     id="step-corner-axis"
-                    type="number"
-                    min={0.1}
-                    max={100}
-                    step={0.1}
+                    ariaLabel="Corner-axis step size in blocks"
                     value={state.location.stepCornerAxis}
-                    onChange={(e) =>
+                    min={0.1}
+                    max={unlockParameters ? 999 : 100}
+                    step={0.1}
+                    accent="sky"
+                    highlightUnlocked={Boolean(unlockParameters && state.location.stepCornerAxis > 100)}
+                    onChange={(v) =>
                       onChangeState((p) => ({
                         ...p,
                         location: {
                           ...p.location,
-                          stepCornerAxis: clamp(parseFloat(e.target.value) || 0.1, 0.1, 100),
+                          stepCornerAxis: clamp(v, 0.1, unlockParameters ? 999 : 100),
                         },
                       }))
                     }
-                    className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border border-white/15 rounded text-slate-100"
                   />
                 </div>
               </div>
@@ -1791,10 +1978,19 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   max={180}
                   step={1}
                   unit="°"
+                  integer
+                  unlockMax={unlockParameters}
                   onChange={(v) =>
                     onChangeState((p) => ({
                       ...p,
-                      location: { ...p.location, [rotKey]: clamp(v, -180, 180) },
+                      location: {
+                        ...p.location,
+                        [rotKey]: clamp(
+                          v,
+                          unlockParameters ? -999 : -180,
+                          unlockParameters ? 999 : 180
+                        ),
+                      },
                     }))
                   }
                 />

@@ -23,6 +23,7 @@ import { MINECRAFT_TARGETS, generateSnowstormJson } from '../engine/snowstormExp
 import { parseSnowstormJson } from '../engine/snowstormImport';
 import { clamp } from '../engine/stateRules';
 import { RenderPreviewSection } from './RenderPreviewSection';
+import { NumericInputWithSteppers } from './NumericInputWithSteppers';
 
 interface RightSidebarProps {
   state: ParticleProjectState;
@@ -593,73 +594,85 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 </div>
 
                 <div className="bg-[#121418] border border-white/10 rounded p-2.5 space-y-2">
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="text-[11px] text-slate-300">
-                      Cols
-                      <input
-                        type="number"
-                        min={1}
-                        max={16}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="flipbook-cols" className="text-[11px] text-slate-300">
+                        Cols
+                      </label>
+                      <NumericInputWithSteppers
+                        id="flipbook-cols"
+                        ariaLabel="Flipbook columns"
                         value={state.texture.flipbook.columns}
-                        onChange={(e) =>
-                          onChangeState((p) => ({
-                            ...p,
-                            texture: {
-                              ...p.texture,
-                              flipbook: {
-                                ...p.texture.flipbook,
-                                columns: Math.round(clamp(parseInt(e.target.value, 10) || 1, 1, 16)),
-                              },
-                            },
-                          }))
-                        }
-                        className="mt-1 w-full px-1.5 py-1 text-xs font-mono bg-[#181c23] border border-white/10 rounded"
-                      />
-                    </label>
-                    <label className="text-[11px] text-slate-300">
-                      Rows
-                      <input
-                        type="number"
                         min={1}
                         max={16}
-                        value={state.texture.flipbook.rows}
-                        onChange={(e) =>
+                        step={1}
+                        integer
+                        onChange={(v) =>
                           onChangeState((p) => ({
                             ...p,
                             texture: {
                               ...p.texture,
                               flipbook: {
                                 ...p.texture.flipbook,
-                                rows: Math.round(clamp(parseInt(e.target.value, 10) || 1, 1, 16)),
+                                columns: Math.round(clamp(v, 1, 16)),
                               },
                             },
                           }))
                         }
-                        className="mt-1 w-full px-1.5 py-1 text-xs font-mono bg-[#181c23] border border-white/10 rounded"
                       />
-                    </label>
-                    <label className="text-[11px] text-slate-300">
-                      FPS
-                      <input
-                        type="number"
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="flipbook-rows" className="text-[11px] text-slate-300">
+                        Rows
+                      </label>
+                      <NumericInputWithSteppers
+                        id="flipbook-rows"
+                        ariaLabel="Flipbook rows"
+                        value={state.texture.flipbook.rows}
+                        min={1}
+                        max={16}
+                        step={1}
+                        integer
+                        onChange={(v) =>
+                          onChangeState((p) => ({
+                            ...p,
+                            texture: {
+                              ...p.texture,
+                              flipbook: {
+                                ...p.texture.flipbook,
+                                rows: Math.round(clamp(v, 1, 16)),
+                              },
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="flipbook-fps" className="text-[11px] text-slate-300">
+                        FPS
+                      </label>
+                      <NumericInputWithSteppers
+                        id="flipbook-fps"
+                        ariaLabel="Flipbook FPS"
+                        value={state.texture.flipbook.fps}
                         min={1}
                         max={60}
-                        value={state.texture.flipbook.fps}
-                        onChange={(e) =>
+                        step={1}
+                        integer
+                        onChange={(v) =>
                           onChangeState((p) => ({
                             ...p,
                             texture: {
                               ...p.texture,
                               flipbook: {
                                 ...p.texture.flipbook,
-                                fps: Math.round(clamp(parseInt(e.target.value, 10) || 12, 1, 60)),
+                                fps: Math.round(clamp(v, 1, 60)),
                               },
                             },
                           }))
                         }
-                        className="mt-1 w-full px-1.5 py-1 text-xs font-mono bg-[#181c23] border border-white/10 rounded"
                       />
-                    </label>
+                    </div>
                   </div>
                   <label className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer">
                     <span>Stretch to Particle Lifetime</span>
@@ -687,75 +700,88 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
             {state.texture.mode === 'spritesheet' && (
               <div className="bg-[#121418] border border-white/10 rounded p-2.5 space-y-2">
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="text-[11px] text-slate-300">
-                    Cols
-                    <input
-                      type="number"
-                      min={1}
-                      max={16}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="spritesheet-cols" className="text-[11px] text-slate-300">
+                      Cols
+                    </label>
+                    <NumericInputWithSteppers
+                      id="spritesheet-cols"
+                      ariaLabel="Spritesheet columns"
                       value={state.texture.spritesheet.columns}
-                      onChange={(e) =>
-                        onChangeState((p) => ({
-                          ...p,
-                          texture: {
-                            ...p.texture,
-                            spritesheet: {
-                              ...p.texture.spritesheet,
-                              columns: Math.round(clamp(parseInt(e.target.value, 10) || 4, 1, 16)),
-                            },
-                          },
-                        }))
-                      }
-                      className="mt-1 w-full px-1.5 py-1 text-xs font-mono bg-[#181c23] border border-white/10 rounded"
-                    />
-                  </label>
-                  <label className="text-[11px] text-slate-300">
-                    Rows
-                    <input
-                      type="number"
                       min={1}
                       max={16}
+                      step={1}
+                      integer
+                      onChange={(v) =>
+                        onChangeState((p) => ({
+                          ...p,
+                          texture: {
+                            ...p.texture,
+                            spritesheet: {
+                              ...p.texture.spritesheet,
+                              columns: Math.round(clamp(v, 1, 16)),
+                            },
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="spritesheet-rows" className="text-[11px] text-slate-300">
+                      Rows
+                    </label>
+                    <NumericInputWithSteppers
+                      id="spritesheet-rows"
+                      ariaLabel="Spritesheet rows"
                       value={state.texture.spritesheet.rows}
-                      onChange={(e) =>
+                      min={1}
+                      max={16}
+                      step={1}
+                      integer
+                      onChange={(v) =>
                         onChangeState((p) => ({
                           ...p,
                           texture: {
                             ...p.texture,
                             spritesheet: {
                               ...p.texture.spritesheet,
-                              rows: Math.round(clamp(parseInt(e.target.value, 10) || 4, 1, 16)),
+                              rows: Math.round(clamp(v, 1, 16)),
                             },
                           },
                         }))
                       }
-                      className="mt-1 w-full px-1.5 py-1 text-xs font-mono bg-[#181c23] border border-white/10 rounded"
                     />
-                  </label>
-                  <label className="text-[11px] text-slate-300">
-                    Frame
-                    <input
-                      type="number"
-                      min={0}
-                      max={
-                        state.texture.spritesheet.columns * state.texture.spritesheet.rows - 1
-                      }
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="spritesheet-frame" className="text-[11px] text-slate-300">
+                      Frame
+                    </label>
+                    <NumericInputWithSteppers
+                      id="spritesheet-frame"
+                      ariaLabel="Spritesheet frame index"
                       value={state.texture.spritesheet.frameIndex}
-                      onChange={(e) =>
+                      min={0}
+                      max={Math.max(
+                        0,
+                        state.texture.spritesheet.columns * state.texture.spritesheet.rows - 1
+                      )}
+                      step={1}
+                      integer
+                      onChange={(v) =>
                         onChangeState((p) => ({
                           ...p,
                           texture: {
                             ...p.texture,
                             spritesheet: {
                               ...p.texture.spritesheet,
-                              frameIndex: Math.max(0, parseInt(e.target.value, 10) || 0),
+                              frameIndex: Math.max(0, Math.round(v)),
                             },
                           },
                         }))
                       }
-                      className="mt-1 w-full px-1.5 py-1 text-xs font-mono bg-[#181c23] border border-white/10 rounded"
                     />
-                  </label>
+                  </div>
                 </div>
                 <label className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer">
                   <span>Animate Sheet Frames</span>

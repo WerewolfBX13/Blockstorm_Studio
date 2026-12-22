@@ -24,6 +24,12 @@ export interface PresetDefinition {
   spawnDelay: number;
   fadeIn: number;
   fadeOut: number;
+  initialSize?: number;
+  endSize?: number;
+  burst?: boolean;
+  burstCount?: number;
+  scatter?: number;
+  jitter?: number;
   tintColor: string;
   blendMode: 'alpha' | 'add';
   recommendedTextureId: string;
@@ -1000,8 +1006,13 @@ export function createInitialProjectState(): ParticleProjectState {
       particleLifetime: initialPreset.particleLifetime,
       particleAmount: initialPreset.particleAmount,
       particleSize: initialPreset.particleSize,
+      initialSize: initialPreset.initialSize ?? 1,
+      endSize: initialPreset.endSize ?? 1,
       fadeIn: initialPreset.fadeIn,
       fadeOut: initialPreset.fadeOut,
+      burst: initialPreset.burst ?? false,
+      burstCount: initialPreset.burstCount ?? 12,
+      scatter: initialPreset.scatter ?? 0,
     },
     speed: {
       initialSpeed: initialPreset.initialSpeed,
@@ -1009,6 +1020,7 @@ export function createInitialProjectState(): ParticleProjectState {
       drag: initialPreset.drag,
       gravity: initialPreset.gravity,
       swirlSpeed: initialPreset.swirlSpeed,
+      jitter: initialPreset.jitter ?? 0,
       facingPitch: 0,
       facingYaw: 0,
     },

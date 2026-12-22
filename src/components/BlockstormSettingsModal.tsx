@@ -3,6 +3,7 @@ import { RotateCcw, Settings, Sparkles, Unlock, X } from 'lucide-react';
 import { BlockstormGlobalSettings, GlobalOverrideMode } from '../types/vfx';
 import { DEFAULT_GLOBAL_SETTINGS } from '../engine/vfxPresets';
 import { clamp } from '../engine/stateRules';
+import { NumericInputWithSteppers } from './NumericInputWithSteppers';
 
 interface BlockstormSettingsModalProps {
   isOpen: boolean;
@@ -96,7 +97,7 @@ export const BlockstormSettingsModal: React.FC<BlockstormSettingsModalProps> = (
                 Blockstorm Particle Settings
               </h2>
               <p className="text-[11px] text-slate-400">
-                Global viewport overrides across all VFX presets
+                Global overrides across Vanilla &amp; Blockstorm VFX editors
               </p>
             </div>
           </div>
@@ -151,20 +152,18 @@ export const BlockstormSettingsModal: React.FC<BlockstormSettingsModalProps> = (
                 <label htmlFor="global-glow-boost-weight" className="text-xs font-medium text-slate-200">
                   Glow Boost
                 </label>
-                <div className="flex items-center gap-1">
-                  <input
-                    id="global-glow-boost-weight-num"
-                    aria-label="Glow Boost weight"
-                    type="number"
-                    min={0}
-                    max={settings.unlockParameters ? 999 : 4}
-                    step={0.05}
-                    value={settings.glowBoostWeight}
-                    onChange={(e) => updateWeight('glowBoostWeight', parseFloat(e.target.value))}
-                    className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#171a20] border border-white/10 rounded text-slate-100 focus:outline-none focus:border-violet-400"
-                  />
-                  <span className="text-[11px] text-slate-400 font-mono w-4">x</span>
-                </div>
+                <NumericInputWithSteppers
+                  id="global-glow-boost-weight-num"
+                  ariaLabel="Glow Boost weight"
+                  value={settings.glowBoostWeight}
+                  min={0}
+                  max={settings.unlockParameters ? 999 : 4}
+                  step={0.05}
+                  unit="x"
+                  accent="violet"
+                  highlightUnlocked={settings.unlockParameters && settings.glowBoostWeight > 4}
+                  onChange={(v) => updateWeight('glowBoostWeight', v)}
+                />
               </div>
               <input
                 id="global-glow-boost-weight"
@@ -174,7 +173,7 @@ export const BlockstormSettingsModal: React.FC<BlockstormSettingsModalProps> = (
                 step={0.05}
                 value={clamp(settings.glowBoostWeight, 0, 4)}
                 onChange={(e) => updateWeight('glowBoostWeight', parseFloat(e.target.value))}
-                className="w-full h-1.5 bg-[#171a20] rounded-lg cursor-pointer accent-violet-400"
+                className="w-full h-2 bg-transparent rounded-none cursor-pointer accent-violet-400"
               />
             </div>
 
@@ -184,20 +183,18 @@ export const BlockstormSettingsModal: React.FC<BlockstormSettingsModalProps> = (
                 <label htmlFor="global-bloom-intensity-weight" className="text-xs font-medium text-slate-200">
                   Bloom Intensity
                 </label>
-                <div className="flex items-center gap-1">
-                  <input
-                    id="global-bloom-intensity-weight-num"
-                    aria-label="Bloom Intensity weight"
-                    type="number"
-                    min={0}
-                    max={settings.unlockParameters ? 999 : 4}
-                    step={0.05}
-                    value={settings.bloomIntensityWeight}
-                    onChange={(e) => updateWeight('bloomIntensityWeight', parseFloat(e.target.value))}
-                    className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#171a20] border border-white/10 rounded text-slate-100 focus:outline-none focus:border-violet-400"
-                  />
-                  <span className="text-[11px] text-slate-400 font-mono w-4">x</span>
-                </div>
+                <NumericInputWithSteppers
+                  id="global-bloom-intensity-weight-num"
+                  ariaLabel="Bloom Intensity weight"
+                  value={settings.bloomIntensityWeight}
+                  min={0}
+                  max={settings.unlockParameters ? 999 : 4}
+                  step={0.05}
+                  unit="x"
+                  accent="violet"
+                  highlightUnlocked={settings.unlockParameters && settings.bloomIntensityWeight > 4}
+                  onChange={(v) => updateWeight('bloomIntensityWeight', v)}
+                />
               </div>
               <input
                 id="global-bloom-intensity-weight"
@@ -207,7 +204,7 @@ export const BlockstormSettingsModal: React.FC<BlockstormSettingsModalProps> = (
                 step={0.05}
                 value={clamp(settings.bloomIntensityWeight, 0, 4)}
                 onChange={(e) => updateWeight('bloomIntensityWeight', parseFloat(e.target.value))}
-                className="w-full h-1.5 bg-[#171a20] rounded-lg cursor-pointer accent-violet-400"
+                className="w-full h-2 bg-transparent rounded-none cursor-pointer accent-violet-400"
               />
             </div>
           </div>
@@ -243,7 +240,7 @@ export const BlockstormSettingsModal: React.FC<BlockstormSettingsModalProps> = (
                 <h3 className="text-xs font-semibold text-slate-100">Unlock Parameters</h3>
               </div>
               <p className="text-[11px] text-slate-400 leading-snug">
-                Allow typing up to <span className="font-mono text-slate-200">999</span> into manual numeric inputs while keeping slider ranges at their normal defaults.
+                Allow typing up to <span className="font-mono text-slate-200">999</span> (or <span className="font-mono text-slate-200">10,000</span> for high-cap amounts) into manual numeric inputs while keeping slider ranges at their normal defaults.
               </p>
             </div>
             <div

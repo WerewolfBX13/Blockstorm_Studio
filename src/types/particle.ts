@@ -159,10 +159,15 @@ export interface EmissionSettings {
   spawnSpeed: number; // 0.1 - 60s
   spawnDelay: number; // 0 - 60s
   particleLifetime: number; // 0.1 - 1000s
-  particleAmount: number; // 1 - 1000
+  particleAmount: number; // 1 - 1000 (up to 10000 unlocked)
   particleSize: number; // 0.1 - 1
+  initialSize: number; // 0 - 3x multiplier at spawn (up to 999 unlocked)
+  endSize: number; // 0 - 3x multiplier at expiration (up to 999 unlocked)
   fadeIn: number; // 0.1 - 5s
   fadeOut: number; // 0.1 - 5s
+  burst: boolean; // simultaneous multi-particle burst mode
+  burstCount: number; // 1 - 200 (up to 999 unlocked)
+  scatter: number; // 0 - 10 blocks dispersion radius (up to 999 unlocked)
 }
 
 export interface SpeedSettings {
@@ -171,6 +176,7 @@ export interface SpeedSettings {
   drag: number; // 0 - 10
   gravity: number; // -20 to 20 (negative pulls down)
   swirlSpeed: number; // 0 - 15 rad/s
+  jitter: number; // 0 - 10 chaotic motion turbulence (up to 999 unlocked)
   facingPitch: number; // -90 to 90 deg (player look pitch)
   facingYaw: number; // -180 to 180 deg (player look yaw)
 }

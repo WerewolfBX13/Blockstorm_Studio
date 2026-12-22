@@ -5,6 +5,7 @@ import {
   FlowPresetName,
   ParticleProjectState,
   PhysicsSettings,
+  SpeedSettings,
 } from '../types/particle';
 import { PRESET_DEFINITIONS } from './presets';
 
@@ -69,8 +70,13 @@ export function applyPreset(
       particleLifetime: def.particleLifetime,
       particleAmount: def.particleAmount,
       particleSize: def.particleSize,
+      initialSize: def.initialSize ?? 1,
+      endSize: def.endSize ?? 1,
       fadeIn: def.fadeIn,
       fadeOut: def.fadeOut,
+      burst: def.burst ?? false,
+      burstCount: def.burstCount ?? 12,
+      scatter: def.scatter ?? 0,
     },
     speed: {
       ...state.speed,
@@ -78,6 +84,7 @@ export function applyPreset(
       gravity: def.gravity,
       swirlSpeed: def.swirlSpeed,
       drag: def.drag,
+      jitter: def.jitter ?? 0,
     },
     texture: {
       ...state.texture,
@@ -190,28 +197,74 @@ export function toggleNoTint(state: ParticleProjectState): ParticleProjectState 
   };
 }
 
-export function updateEmissionSetting<K extends keyof EmissionSettings>(
+export type NumericEmissionKey = Exclude<keyof EmissionSettings, 'burst'>;
+
+export function updateEmissionSetting<K extends NumericEmissionKey>(
   state: ParticleProjectState,
   key: K,
-  rawValue: number
+  rawValue: number,
+  unlockMax = false
 ): ParticleProjectState {
-  const ranges: Record<keyof EmissionSettings, [number, number]> = {
+  const ranges: Record<NumericEmissionKey, [number, number]> = {
     spawnSpeed: [0.1, 60],
     spawnDelay: [0, 60],
     particleLifetime: [0.1, 1000],
     particleAmount: [1, 1000],
     particleSize: [0.1, 1],
+    initialSize: [0, 3],
+    endSize: [0, 3],
     fadeIn: [0.05, 1000],
     fadeOut: [0.05, 1000],
+    burstCount: [1, 200],
+    scatter: [0, 10],
   };
 
-  const [min, max] = ranges[key];
-  const value = key === 'particleAmount' ? Math.round(clamp(rawValue, min, max)) : roundTo(clamp(rawValue, min, max), 2);
+  const [min, defaultMax] = ranges[key];
+  const unlockedCap = defaultMax >= 999 ? 10000 : 999;
+  const max = unlockMax ? unlockedCap : defaultMax;
+  const clamped = clamp(rawValue, min, max);
+  const value =
+    key === 'particleAmount' || key === 'burstCount'
+      ? Math.round(clamped)
+      : roundTo(clamped, 2);
 
   return {
     ...state,
     emission: {
       ...state.emission,
+      [key]: value,
+    },
+  };
+}
+
+export function updateSpeedSetting<K extends keyof SpeedSettings>(
+  state: ParticleProjectState,
+  key: K,
+  rawValue: number,
+  unlockMax = false
+): ParticleProjectState {
+  const ranges: Record<keyof SpeedSettings, [number, number]> = {
+    initialSpeed: [0, 25],
+    speedVariance: [0, 10],
+    drag: [0, 10],
+    gravity: [-20, 20],
+    swirlSpeed: [0, 15],
+    jitter: [0, 10],
+    facingPitch: [-90, 90],
+    facingYaw: [-180, 180],
+  };
+
+  const [defaultMin, defaultMax] = ranges[key];
+  const min = unlockMax && defaultMin < 0 ? -999 : defaultMin;
+  const max = unlockMax ? Math.max(defaultMax, 999) : defaultMax;
+  const clamped = clamp(rawValue, min, max);
+  const value =
+    key === 'facingPitch' || key === 'facingYaw' ? Math.round(clamped) : roundTo(clamped, 2);
+
+  return {
+    ...state,
+    speed: {
+      ...state.speed,
       [key]: value,
     },
   };

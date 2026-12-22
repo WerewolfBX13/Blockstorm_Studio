@@ -480,11 +480,31 @@ export function generateSnowstormJson(state: ParticleProjectState): Record<strin
     1 - state.emission.fadeOut / Math.max(0.1, state.emission.particleLifetime)
   );
 
+  const initialSizeMul = state.emission.initialSize ?? 1;
+  const endSizeMul = state.emission.endSize ?? 1;
+  const startHalfSize = Number((state.emission.particleSize * 0.5 * initialSizeMul).toFixed(4));
+  const endHalfSize = Number((state.emission.particleSize * 0.5 * endSizeMul).toFixed(4));
+  const billboardSize: [number | string, number | string] =
+    Math.abs(startHalfSize - endHalfSize) < 0.0001
+      ? [startHalfSize, startHalfSize]
+      : [
+          `math.lerp(${startHalfSize}, ${endHalfSize}, v.particle_age / v.particle_lifetime)`,
+          `math.lerp(${startHalfSize}, ${endHalfSize}, v.particle_age / v.particle_lifetime)`,
+        ];
+
   const components: Record<string, unknown> = {
-    'minecraft:emitter_rate_steady': {
-      spawn_rate: ratePerSecond,
-      max_particles: state.emission.particleAmount,
-    },
+    ...(state.emission.burst
+      ? {
+          'minecraft:emitter_rate_instant': {
+            num_particles: state.emission.burstCount,
+          },
+        }
+      : {
+          'minecraft:emitter_rate_steady': {
+            spawn_rate: ratePerSecond,
+            max_particles: state.emission.particleAmount,
+          },
+        }),
     ...emitterLifetimeComponent,
     ...emitterShapeComponent,
     'minecraft:particle_lifetime_expression': {
@@ -497,7 +517,7 @@ export function generateSnowstormJson(state: ParticleProjectState): Record<strin
       rotation_acceleration: state.speed.swirlSpeed,
     },
     'minecraft:particle_appearance_billboard': {
-      size: [state.emission.particleSize * 0.5, state.emission.particleSize * 0.5],
+      size: billboardSize,
       facing_camera_mode: 'rotate_xyz',
       uv: uvBlock,
     },

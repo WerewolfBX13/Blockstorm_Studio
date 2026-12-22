@@ -286,18 +286,35 @@ export function parseSnowstormJson(
   const maxParticles = clamp(
     Math.round(parseNumericExpr(rateComp.max_particles ?? instantComp.num_particles, presetDef?.particleAmount ?? 100)),
     1,
-    1000
+    10000
   );
   const spawnRate = parseNumericExpr(rateComp.spawn_rate, 24);
   const particleLifetime = clamp(
     parseNumericExpr(lifeComp.max_lifetime, presetDef?.particleLifetime ?? 1.8),
     0.1,
-    1000
+    10000
   );
 
   let particleSize = presetDef?.particleSize ?? 0.25;
+  let initialSize = 1;
+  let endSize = 1;
   if (Array.isArray(billboardComp.size) && billboardComp.size.length >= 1) {
-    particleSize = clamp(parseNumericExpr(billboardComp.size[0], 0.125) * 2, 0.1, 1);
+    const firstSize = billboardComp.size[0];
+    if (typeof firstSize === 'string') {
+      const lerpMatch = firstSize.match(/math\.lerp\(\s*([+-]?\d*\.?\d+)\s*,\s*([+-]?\d*\.?\d+)\s*,/i);
+      if (lerpMatch) {
+        const s0 = Math.max(0, parseFloat(lerpMatch[1]) * 2);
+        const s1 = Math.max(0, parseFloat(lerpMatch[2]) * 2);
+        const refSize = Math.max(s0, s1, 0.1);
+        particleSize = clamp(refSize, 0.1, 999);
+        initialSize = Number((s0 / particleSize).toFixed(2));
+        endSize = Number((s1 / particleSize).toFixed(2));
+      } else {
+        particleSize = clamp(parseNumericExpr(firstSize, 0.125) * 2, 0.1, 999);
+      }
+    } else {
+      particleSize = clamp(parseNumericExpr(firstSize, 0.125) * 2, 0.1, 999);
+    }
   }
 
   const loopComp = comp['minecraft:emitter_lifetime_looping'];
@@ -378,6 +395,13 @@ export function parseSnowstormJson(
     };
   }
 
+  const hasInstantRate = Boolean(comp['minecraft:emitter_rate_instant']);
+  const parsedBurstCount = clamp(
+    Math.round(parseNumericExpr(instantComp.num_particles, base.emission.burstCount)),
+    1,
+    999
+  );
+
   const emission = meta.emission_state
     ? { ...base.emission, ...meta.emission_state }
     : {
@@ -386,8 +410,13 @@ export function parseSnowstormJson(
         particleLifetime,
         particleAmount: maxParticles,
         particleSize,
+        initialSize,
+        endSize,
         fadeIn: base.emission.fadeIn,
         fadeOut: base.emission.fadeOut,
+        burst: hasInstantRate,
+        burstCount: hasInstantRate ? parsedBurstCount : base.emission.burstCount,
+        scatter: base.emission.scatter,
       };
 
   const speed = meta.speed_state

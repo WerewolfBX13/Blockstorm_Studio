@@ -431,6 +431,10 @@ export default function App() {
       onChangeState={setState}
       onRegisterLibraryParticle={registerLibraryParticle}
       recentEvents={recentEvents}
+      unlockParameters={globalSettings.unlockParameters}
+      onToggleUnlockParameters={(next) =>
+        setGlobalSettings((g) => ({ ...g, unlockParameters: next }))
+      }
     />
   );
 

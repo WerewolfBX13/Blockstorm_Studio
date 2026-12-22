@@ -27,6 +27,7 @@ import { parseVfxJson } from '../engine/vfxImport';
 import { BUILTIN_SOUNDS } from '../utils/soundSynth';
 import { clamp } from '../engine/stateRules';
 import { ORBIT_STYLE_OPTIONS } from '../engine/orbitMath';
+import { NumericInputWithSteppers } from './NumericInputWithSteppers';
 
 interface VfxLeftSidebarProps {
   state: VfxProjectState;
@@ -152,27 +153,19 @@ const SliderRow: React.FC<SliderRowProps> = React.memo(({
         <label htmlFor={id} className="text-xs font-medium text-slate-200">
           {label}
         </label>
-        <div className="flex items-center gap-1">
-          <input
-            id={`${id}-num`}
-            aria-label={`${label} value`}
-            type="number"
-            min={numMin}
-            max={numMax}
-            step={step}
-            value={value}
-            onChange={(e) => {
-              const parsed = parseFloat(e.target.value);
-              onChange(Number.isFinite(parsed) ? parsed : min);
-            }}
-            className={`w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border rounded text-slate-100 focus:outline-none focus:border-violet-400 ${
-              unlockMax && (value > max || value < min)
-                ? 'border-amber-400/70'
-                : 'border-white/10'
-            }`}
-          />
-          {unit && <span className="text-[11px] text-slate-400 font-mono w-4">{unit}</span>}
-        </div>
+        <NumericInputWithSteppers
+          id={`${id}-num`}
+          ariaLabel={`${label} value`}
+          value={value}
+          min={numMin}
+          max={numMax}
+          step={step}
+          unit={unit}
+          accent="violet"
+          highlightUnlocked={Boolean(unlockMax && (value > max || value < min))}
+          integer={Number.isInteger(step) && step >= 1}
+          onChange={onChange}
+        />
       </div>
       <input
         id={id}
@@ -182,7 +175,7 @@ const SliderRow: React.FC<SliderRowProps> = React.memo(({
         step={step}
         value={sliderVal}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="w-full h-1.5 bg-[#121418] rounded-lg cursor-pointer accent-violet-400"
+        className="w-full h-2 bg-transparent rounded-none cursor-pointer accent-violet-400"
       />
       {hint && <p className="text-[11px] text-slate-400 leading-tight">{hint}</p>}
     </div>
@@ -821,29 +814,22 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <input
-                      id="vfx-puff-lifetime-num"
-                      aria-label="Stylized Puffs Lifetime value"
-                      type="number"
-                      min={0.05}
-                      max={unlockParameters ? 999 : 10.0}
-                      step={0.05}
-                      value={state.shape.puffLifetime}
-                      onChange={(e) =>
-                        onChangeState((p) =>
-                          clampVfxShape(
-                            p,
-                            'puffLifetime',
-                            parseFloat(e.target.value) || 0.05,
-                            unlockParameters
-                          )
-                        )
-                      }
-                      className="w-16 px-1.5 py-0.5 text-right text-xs font-mono tabular-nums bg-[#121418] border border-white/10 rounded text-slate-100 focus:outline-none focus:border-violet-400"
-                    />
-                    <span className="text-[11px] text-slate-400 font-mono w-4">s</span>
-                  </div>
+                  <NumericInputWithSteppers
+                    id="vfx-puff-lifetime-num"
+                    ariaLabel="Stylized Puffs Lifetime value"
+                    value={state.shape.puffLifetime}
+                    min={0.05}
+                    max={unlockParameters ? 999 : 10.0}
+                    step={0.05}
+                    unit="s"
+                    accent="violet"
+                    highlightUnlocked={Boolean(unlockParameters && state.shape.puffLifetime > 10.0)}
+                    onChange={(v) =>
+                      onChangeState((p) =>
+                        clampVfxShape(p, 'puffLifetime', v, unlockParameters)
+                      )
+                    }
+                  />
                 </div>
                 <input
                   id="vfx-puff-lifetime"
@@ -857,7 +843,7 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
                       clampVfxShape(p, 'puffLifetime', parseFloat(e.target.value), unlockParameters)
                     )
                   }
-                  className="w-full h-1.5 bg-[#121418] rounded-lg cursor-pointer accent-violet-400"
+                  className="w-full h-2 bg-transparent rounded-none cursor-pointer accent-violet-400"
                 />
                 <p className="text-[11px] text-slate-400 leading-tight">
                   {state.shape.isPuffLifetimeCustom
@@ -1445,24 +1431,32 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
               data-guide="Origin Offset (Blocks) | Shifts the VFX anchor point in world X, Y, Z blocks before aiming or raycasting."
             >
               <h3 className="text-xs font-semibold text-slate-100">Origin Offset (Blocks)</h3>
-              <div className="grid grid-cols-3 gap-2">
-                {(['offsetX', 'offsetY', 'offsetZ'] as const).map((k) => (
-                  <label key={k} className="text-[11px] font-mono text-slate-300 block">
-                    {k.replace('offset', '')}
-                    <input
-                      type="number"
-                      step={0.1}
-                      value={state.directional[k]}
-                      onChange={(e) =>
-                        onChangeState((p) => ({
-                          ...p,
-                          directional: { ...p.directional, [k]: parseFloat(e.target.value) || 0 },
-                        }))
-                      }
-                      className="mt-1 w-full px-2 py-1 text-xs bg-[#121418] border border-white/15 rounded text-slate-100"
-                    />
-                  </label>
-                ))}
+              <div className="space-y-1.5">
+                {(['offsetX', 'offsetY', 'offsetZ'] as const).map((k) => {
+                  const axisLabel = k.replace('offset', '');
+                  return (
+                    <div key={k} className="flex items-center justify-between gap-2">
+                      <label htmlFor={`vfx-origin-${k}`} className="text-[11px] font-mono text-slate-300">
+                        {axisLabel} (Blocks)
+                      </label>
+                      <NumericInputWithSteppers
+                        id={`vfx-origin-${k}`}
+                        ariaLabel={`Origin Offset ${axisLabel}`}
+                        value={state.directional[k]}
+                        min={-999}
+                        max={999}
+                        step={0.1}
+                        accent="violet"
+                        onChange={(v) =>
+                          onChangeState((p) => ({
+                            ...p,
+                            directional: { ...p.directional, [k]: v },
+                          }))
+                        }
+                      />
+                    </div>
+                  );
+                })}
               </div>
               <button
                 type="button"

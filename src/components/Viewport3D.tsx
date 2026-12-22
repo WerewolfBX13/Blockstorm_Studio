@@ -65,7 +65,7 @@ interface Viewport3DProps {
   }) => void;
 }
 
-const MAX_PARTICLES = 1000;
+const MAX_PARTICLES = 10000;
 
 // Reusable scratch math objects (zero GC inside render loop)
 const _pos = new THREE.Vector3();

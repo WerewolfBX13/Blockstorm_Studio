@@ -14,6 +14,7 @@ import {
   toggleNoTint,
   updateEmissionSetting,
   updatePhysicsRule,
+  updateSpeedSetting,
 } from './stateRules';
 import { generateSnowstormJson, MINECRAFT_TARGETS } from './snowstormExport';
 import { parseSnowstormJson } from './snowstormImport';
@@ -774,6 +775,212 @@ test('Orbit Directions (X Orbit, Cross, Square, Triangular Prism, Vertical, Wave
   assert.equal(reimported.location.orbitWave, true);
 });
 
+test('Vanilla Jitter, Scatter, Burst (+Count) simulation behavior, Unlock Parameters clamping, and JSON round-trip', () => {
+  const base = createInitialProjectState();
 
+  // 1. Unlock Parameters enforces normal bounds when false, unlocks up to 999 / -999 when true
+  const clampedBurst = updateEmissionSetting(base, 'burstCount', 350, false);
+  assert.equal(clampedBurst.emission.burstCount, 200);
+  const unlockedBurst = updateEmissionSetting(base, 'burstCount', 350, true);
+  assert.equal(unlockedBurst.emission.burstCount, 350);
 
+  const clampedScatter = updateEmissionSetting(base, 'scatter', 45, false);
+  assert.equal(clampedScatter.emission.scatter, 10);
+  const unlockedScatter = updateEmissionSetting(base, 'scatter', 45, true);
+  assert.equal(unlockedScatter.emission.scatter, 45);
+
+  const clampedJitter = updateSpeedSetting(base, 'jitter', 50, false);
+  assert.equal(clampedJitter.speed.jitter, 10);
+  const unlockedJitter = updateSpeedSetting(base, 'jitter', 50, true);
+  assert.equal(unlockedJitter.speed.jitter, 50);
+
+  const clampedNegGravity = updateSpeedSetting(base, 'gravity', -250, false);
+  assert.equal(clampedNegGravity.speed.gravity, -20);
+  const unlockedNegGravity = updateSpeedSetting(base, 'gravity', -250, true);
+  assert.equal(unlockedNegGravity.speed.gravity, -250);
+
+  // 2. Scatter disperses spawn positions outward around emitter origin
+  const scatterState = {
+    ...applyPreset(base, 'Static'),
+    emitterShape: 'point' as const,
+    emitterRadius: 0,
+    emission: { ...base.emission, scatter: 4.5, particleAmount: 200 },
+  };
+  const scatterEngine = new ParticleSimulationEngine();
+  scatterEngine.reset(42);
+  let maxOffset = 0;
+  for (let i = 0; i < 20; i++) {
+    const p = scatterEngine.spawnOne(scatterState)!;
+    const dist = Math.hypot(p.x - p.originX, p.y - p.originY, p.z - p.originZ);
+    maxOffset = Math.max(maxOffset, dist);
+  }
+  assert.ok(maxOffset > 1.5, `Expected scatter radius dispersion > 1.5, got ${maxOffset}`);
+
+  // 3. Jitter perturbs velocities chaotically across steps
+  const calmState = {
+    ...applyPreset(base, 'Static'),
+    speed: { ...base.speed, initialSpeed: 0, speedVariance: 0, gravity: 0, drag: 0, swirlSpeed: 0, jitter: 0 },
+  };
+  const jitterState = {
+    ...calmState,
+    speed: { ...calmState.speed, jitter: 5 },
+  };
+  const calmEngine = new ParticleSimulationEngine();
+  const jitterEngine = new ParticleSimulationEngine();
+  calmEngine.reset(77);
+  jitterEngine.reset(77);
+  const calmP = calmEngine.spawnOne(calmState)!;
+  const jitterP = jitterEngine.spawnOne(jitterState)!;
+  calmP.vx = calmP.vy = calmP.vz = 0;
+  jitterP.vx = jitterP.vy = jitterP.vz = 0;
+  for (let i = 0; i < 6; i++) {
+    calmEngine.step(0.03, calmState);
+    jitterEngine.step(0.03, jitterState);
+  }
+  const calmSpeed = Math.hypot(calmP.vx, calmP.vy, calmP.vz);
+  const jitterSpeed = Math.hypot(jitterP.vx, jitterP.vy, jitterP.vz);
+  assert.ok(calmSpeed < 0.01);
+  assert.ok(jitterSpeed > 0.5, `Expected jitter velocity perturbation > 0.5, got ${jitterSpeed}`);
+
+  // 4. Burst (+Count) spawns burstCount particles simultaneously and fires once in once mode
+  const burstState = {
+    ...applyPreset(base, 'Sparkle Burst'),
+    playbackMode: 'once' as const,
+    emission: {
+      ...base.emission,
+      burst: true,
+      burstCount: 24,
+      particleAmount: 100,
+      particleLifetime: 3,
+      spawnDelay: 1.0,
+    },
+  };
+  const burstEngine = new ParticleSimulationEngine();
+  burstEngine.reset(99);
+  burstEngine.step(0.02, burstState);
+  assert.equal(burstEngine.particles.length, 24, 'Expected simultaneous burst of 24 particles');
+  for (let i = 0; i < 10; i++) {
+    burstEngine.step(0.05, burstState);
+  }
+  assert.equal(burstEngine.particles.length, 24, 'Once mode should not emit additional bursts');
+
+  // 5. Snowstorm JSON round-trip & external emitter_rate_instant parsing
+  const exported = generateSnowstormJson({
+    ...burstState,
+    emission: { ...burstState.emission, scatter: 2.5 },
+    speed: { ...burstState.speed, jitter: 3.25 },
+  }) as Record<string, any>;
+  assert.ok(exported.particle_effect.components['minecraft:emitter_rate_instant']);
+  assert.equal(exported.particle_effect.components['minecraft:emitter_rate_instant'].num_particles, 24);
+
+  const reimported = parseSnowstormJson(exported);
+  assert.equal(reimported.emission.burst, true);
+  assert.equal(reimported.emission.burstCount, 24);
+  assert.equal(reimported.emission.scatter, 2.5);
+  assert.equal(reimported.speed.jitter, 3.25);
+
+  const externalInstant = parseSnowstormJson({
+    format_version: '1.10.0',
+    particle_effect: {
+      description: {
+        identifier: 'test:instant_burst',
+        basic_render_parameters: { material: 'particles_add', texture: 'textures/particle/sparkle' },
+      },
+      components: {
+        'minecraft:emitter_rate_instant': { num_particles: 48 },
+        'minecraft:emitter_lifetime_once': { active_time: 1.0 },
+      },
+    },
+  });
+  assert.equal(externalInstant.emission.burst, true);
+  assert.equal(externalInstant.emission.burstCount, 48);
+});
+
+test('Particle Amount unlocks up to 10000 and Initial/End Size interpolates across particle lifetime', () => {
+  const base = createInitialProjectState();
+
+  // 1. Particle Amount clamps at 1000 when locked, unlocks up to 10000 when unlocked
+  const lockedAmt = updateEmissionSetting(base, 'particleAmount', 3500, false);
+  assert.equal(lockedAmt.emission.particleAmount, 1000);
+  const unlockedAmt = updateEmissionSetting(base, 'particleAmount', 3500, true);
+  assert.equal(unlockedAmt.emission.particleAmount, 3500);
+  const cappedUnlockedAmt = updateEmissionSetting(base, 'particleAmount', 25000, true);
+  assert.equal(cappedUnlockedAmt.emission.particleAmount, 10000);
+
+  // 2. Initial Size and End Size clamp cleanly and unlock up to 999
+  assert.equal(updateEmissionSetting(base, 'initialSize', 5, false).emission.initialSize, 3);
+  assert.equal(updateEmissionSetting(base, 'initialSize', 5, true).emission.initialSize, 5);
+  assert.equal(updateEmissionSetting(base, 'endSize', -1, false).emission.endSize, 0);
+  assert.equal(updateEmissionSetting(base, 'endSize', 12, true).emission.endSize, 12);
+
+  // 3. Simulation interpolates particle size linearly from particleSize * initialSize to particleSize * endSize
+  const sizeState = {
+    ...applyPreset(base, 'Static'),
+    emission: {
+      ...base.emission,
+      particleAmount: 20,
+      particleLifetime: 1.0,
+      particleSize: 0.5,
+      initialSize: 0.4,
+      endSize: 2.0,
+    },
+  };
+  const engine = new ParticleSimulationEngine();
+  engine.reset(55);
+  const p = engine.spawnOne(sizeState)!;
+  p.lifetime = 1.0; // Fix lifetime deterministically
+  assert.ok(Math.abs(p.size - 0.2) < 1e-4, `Expected initial size 0.2, got ${p.size}`);
+
+  // Step halfway (0.5s across 0.05s clamped steps)
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.05, sizeState);
+  }
+  // At progress ~0.5: multiplier ~ (0.4 + 2.0) / 2 = 1.2 -> size ~ 0.6
+  assert.ok(Math.abs(p.size - 0.6) < 0.05, `Expected mid-life size ~0.6, got ${p.size}`);
+
+  // Step near end (0.95s)
+  for (let i = 0; i < 9; i++) {
+    engine.step(0.05, sizeState);
+  }
+  assert.ok(p.size > 0.9, `Expected near-end size > 0.9, got ${p.size}`);
+
+  // 4. Snowstorm JSON export & import round-trip + external math.lerp size curve parsing
+  const unlockedExport = generateSnowstormJson({
+    ...sizeState,
+    emission: { ...sizeState.emission, particleAmount: 4200, burst: false },
+  }) as Record<string, any>;
+  assert.equal(
+    unlockedExport.particle_effect.components['minecraft:emitter_rate_steady'].max_particles,
+    4200
+  );
+  const sizeExpr =
+    unlockedExport.particle_effect.components['minecraft:particle_appearance_billboard'].size[0];
+  assert.equal(typeof sizeExpr, 'string');
+  assert.ok(sizeExpr.includes('math.lerp('), `Expected math.lerp in billboard size, got ${sizeExpr}`);
+
+  const reimported = parseSnowstormJson(unlockedExport);
+  assert.equal(reimported.emission.particleAmount, 4200);
+  assert.equal(reimported.emission.initialSize, 0.4);
+  assert.equal(reimported.emission.endSize, 2.0);
+
+  const externalLerp = parseSnowstormJson({
+    format_version: '1.10.0',
+    particle_effect: {
+      description: {
+        identifier: 'test:lerp_size',
+        basic_render_parameters: { material: 'particles_add', texture: 'textures/particle/soft_glow' },
+      },
+      components: {
+        'minecraft:emitter_rate_steady': { spawn_rate: 30, max_particles: 3000 },
+        'minecraft:particle_appearance_billboard': {
+          size: ['math.lerp(0.1, 0.5, v.particle_age / v.particle_lifetime)', 'math.lerp(0.1, 0.5, v.particle_age / v.particle_lifetime)'],
+        },
+      },
+    },
+  });
+  assert.equal(externalLerp.emission.particleAmount, 3000);
+  assert.equal(externalLerp.emission.particleSize, 1);
+  assert.equal(externalLerp.emission.initialSize, 0.2);
+  assert.equal(externalLerp.emission.endSize, 1);
+});
 

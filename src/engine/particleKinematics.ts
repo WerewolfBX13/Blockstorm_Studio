@@ -259,6 +259,8 @@ export function resolveEventChildConfig(
       particleLifetime: Math.max(0.35, def.particleLifetime * 0.75),
       particleAmount: def.particleAmount,
       particleSize: Math.max(0.12, def.particleSize * 0.8),
+      initialSize: def.initialSize ?? 1,
+      endSize: def.endSize ?? 1,
       fadeIn: def.fadeIn,
       fadeOut: def.fadeOut,
     },
@@ -291,6 +293,8 @@ export class ParticleSimulationEngine {
   private lastCustomDirectionIndex = -1;
   private rngState = 1337;
   private orbitAngle = 0;
+  private onceBurstFired = false;
+  private firstBurstPending = true;
 
   reset(seed = 1337) {
     this.particles = [];
@@ -300,6 +304,8 @@ export class ParticleSimulationEngine {
     this.lastCustomDirectionIndex = -1;
     this.rngState = seed;
     this.orbitAngle = 0;
+    this.onceBurstFired = false;
+    this.firstBurstPending = true;
   }
 
   getEffectiveOrigin(state: ParticleProjectState): { x: number; y: number; z: number } {
@@ -830,6 +836,19 @@ export class ParticleSimulationEngine {
       }
     }
 
+    if (state.emission.scatter > 0) {
+      const scTheta = this.rand() * Math.PI * 2;
+      const scPhi = Math.acos(2 * this.rand() - 1);
+      const scRad = state.emission.scatter * Math.cbrt(this.rand());
+      lx += scRad * Math.sin(scPhi) * Math.cos(scTheta);
+      ly += scRad * Math.cos(scPhi);
+      lz += scRad * Math.sin(scPhi) * Math.sin(scTheta);
+      const vScatter = state.emission.scatter * 0.25;
+      vx += (this.rand() * 2 - 1) * vScatter;
+      vy += (this.rand() * 2 - 1) * vScatter;
+      vz += (this.rand() * 2 - 1) * vScatter;
+    }
+
     const [rlx, rly, rlz] = this.rotateVectorEulerDeg(
       lx,
       ly,
@@ -871,7 +890,7 @@ export class ParticleSimulationEngine {
       vz,
       age: 0,
       lifetime: Math.max(0.1, state.emission.particleLifetime * (0.85 + this.rand() * 0.3)),
-      size: state.emission.particleSize,
+      size: state.emission.particleSize * (state.emission.initialSize ?? 1),
       alpha: 0,
       bounces: 0,
       phase: this.rand() * Math.PI * 2,
@@ -904,7 +923,7 @@ export class ParticleSimulationEngine {
     callbacks?: SimulationCallbacks,
     library?: Record<string, ParticleProjectState>
   ) {
-    if (depth > MAX_CHAIN_DEPTH || this.particles.length >= 1000) return;
+    if (depth > MAX_CHAIN_DEPTH || this.particles.length >= 10000) return;
 
     let childConfig: ParticleProjectState;
     if (eventRef && typeof eventRef === 'object') {
@@ -922,7 +941,7 @@ export class ParticleSimulationEngine {
       );
     }
 
-    const toSpawn = Math.min(count, 1000 - this.particles.length);
+    const toSpawn = Math.min(count, 10000 - this.particles.length);
 
     for (let i = 0; i < toSpawn; i++) {
       const { lx, ly, lz, vx, vy, vz } = this.computeLocalOffsetAndVelocity(childConfig);
@@ -943,7 +962,7 @@ export class ParticleSimulationEngine {
           0.15,
           childConfig.emission.particleLifetime * (0.85 + this.rand() * 0.3)
         ),
-        size: childConfig.emission.particleSize,
+        size: childConfig.emission.particleSize * (childConfig.emission.initialSize ?? 1),
         alpha: 0,
         bounces: 0,
         phase: this.rand() * Math.PI * 2,
@@ -987,7 +1006,7 @@ export class ParticleSimulationEngine {
     p.depth = Math.min(MAX_CHAIN_DEPTH, p.depth + 1);
     p.isChild = p.depth > 0;
     p.tintHex = nextCfg.texture.noTint ? '#ffffff' : nextCfg.texture.tintColor;
-    p.size = nextCfg.emission.particleSize;
+    p.size = nextCfg.emission.particleSize * (nextCfg.emission.initialSize ?? 1);
     p.lifetime = p.age + Math.max(0.25, nextCfg.emission.particleLifetime * 0.85);
     p.lifetimeEventFired = false;
     if (!keepVel) {
@@ -1073,32 +1092,79 @@ export class ParticleSimulationEngine {
         this.cycleElapsed <= Math.max(0.3, Math.min(state.emission.particleLifetime, 2.0)));
 
     if (canEmit) {
-      const interval =
-        state.emission.spawnDelay > 0
-          ? state.emission.spawnDelay
-          : 1 / Math.max(2, state.emission.spawnSpeed * 12);
+      if (state.emission.burst) {
+        const burstInterval =
+          state.emission.spawnDelay > 0
+            ? state.emission.spawnDelay
+            : Math.max(0.12, 1 / Math.max(0.5, state.emission.spawnSpeed));
 
-      this.spawnAccumulator += clampedDt;
-      let spawnedThisStep = 0;
-      while (this.spawnAccumulator >= interval && spawnedThisStep < 25) {
-        this.spawnAccumulator -= interval;
-        const created = this.spawnOne(state, callbacks);
-        if (!created) break;
-        spawnedThisStep++;
+        this.spawnAccumulator += clampedDt;
+        const shouldFireBurst =
+          state.playbackMode === 'once'
+            ? !this.onceBurstFired
+            : this.firstBurstPending || this.spawnAccumulator >= burstInterval;
 
-        if (state.events.atSpawn.spawnParticle.enabled) {
-          this.spawnChildBurst(
-            created.x,
-            created.y,
-            created.z,
-            state.events.atSpawn.spawnParticle,
-            3,
-            undefined,
-            1,
-            state,
-            callbacks,
-            library
-          );
+        if (shouldFireBurst) {
+          if (state.playbackMode === 'once') {
+            this.onceBurstFired = true;
+          }
+          if (this.firstBurstPending) {
+            this.firstBurstPending = false;
+            this.spawnAccumulator = 0;
+          } else {
+            this.spawnAccumulator = this.spawnAccumulator % burstInterval;
+          }
+
+          const desiredBurst = Math.max(1, Math.round(state.emission.burstCount));
+          let childBursts = 0;
+          for (let b = 0; b < desiredBurst; b++) {
+            const created = this.spawnOne(state, callbacks);
+            if (!created) break;
+            if (state.events.atSpawn.spawnParticle.enabled && childBursts < 30) {
+              childBursts++;
+              this.spawnChildBurst(
+                created.x,
+                created.y,
+                created.z,
+                state.events.atSpawn.spawnParticle,
+                2,
+                undefined,
+                1,
+                state,
+                callbacks,
+                library
+              );
+            }
+          }
+        }
+      } else {
+        const interval =
+          state.emission.spawnDelay > 0
+            ? state.emission.spawnDelay
+            : 1 / Math.max(2, state.emission.spawnSpeed * 12);
+
+        this.spawnAccumulator += clampedDt;
+        let spawnedThisStep = 0;
+        while (this.spawnAccumulator >= interval && spawnedThisStep < 150) {
+          this.spawnAccumulator -= interval;
+          const created = this.spawnOne(state, callbacks);
+          if (!created) break;
+          spawnedThisStep++;
+
+          if (state.events.atSpawn.spawnParticle.enabled) {
+            this.spawnChildBurst(
+              created.x,
+              created.y,
+              created.z,
+              state.events.atSpawn.spawnParticle,
+              3,
+              undefined,
+              1,
+              state,
+              callbacks,
+              library
+            );
+          }
         }
       }
     }
@@ -1260,6 +1326,14 @@ export class ParticleSimulationEngine {
           p.vx += Math.sin(p.age * 3 + p.phase) * 0.4 * clampedDt;
           p.vz += Math.cos(p.age * 2.7 + p.phase) * 0.4 * clampedDt;
         }
+      }
+
+      // Jitter chaotic motion turbulence
+      if (activeCfg.speed.jitter > 0) {
+        const jitterImpulse = activeCfg.speed.jitter * clampedDt * 18;
+        p.vx += (this.rand() * 2 - 1) * jitterImpulse;
+        p.vy += (this.rand() * 2 - 1) * jitterImpulse;
+        p.vz += (this.rand() * 2 - 1) * jitterImpulse;
       }
 
       // Gravity & drag
@@ -1429,8 +1503,14 @@ export class ParticleSimulationEngine {
         p.z = nextZ;
       }
 
-      // Compute Fade In & Fade Out alpha
+      // Compute interpolated size (Initial Size -> End Size) & Fade In/Out alpha
       const curCfg = p.config;
+      const lifeProgress = Math.max(0, Math.min(1, p.age / Math.max(0.001, p.lifetime)));
+      const initialMul = curCfg.emission.initialSize ?? 1;
+      const endMul = curCfg.emission.endSize ?? 1;
+      const sizeMul = initialMul + (endMul - initialMul) * lifeProgress;
+      p.size = Math.max(0, curCfg.emission.particleSize * sizeMul);
+
       const fadeInAlpha =
         curCfg.emission.fadeIn > 0.05 ? Math.min(1, p.age / curCfg.emission.fadeIn) : 1;
       const remaining = p.lifetime - p.age;
