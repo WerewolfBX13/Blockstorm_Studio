@@ -4,13 +4,19 @@ import circlePng from '../assets/circle.png';
 import circlingFlamePng from '../assets/circling_flame.png';
 import critPng from '../assets/crit.png';
 import critBloodPng from '../assets/crit_blood.png';
+import debrisPng from '../assets/debris.png';
+import dustPuffPng from '../assets/dust_puff.png';
+import firePng from '../assets/fire.png';
 import fireplaceSmokePng from '../assets/fireplace_smoke.png';
 import flamePng from '../assets/flame.png';
+import geyserFirePng from '../assets/geyser_fire.png';
 import glowingLightLargePng from '../assets/glowing_light_large.png';
 import glowingLightSmallPng from '../assets/glowing_light_small.png';
 import lightGlowPng from '../assets/light_glow.png';
 import outInPng from '../assets/out_in.png';
 import ripplePng from '../assets/ripple.png';
+import smokeDustPng from '../assets/smoke_dust.png';
+import smokePuffPng from '../assets/smoke_puff.png';
 import snowflakePng from '../assets/snowflake.png';
 import softSparklePng from '../assets/soft_sparkle.png';
 import sparkPng from '../assets/spark.png';
@@ -28,6 +34,7 @@ export const BUILTIN_TEXTURES = BUILTIN_STATIC_TEXTURES;
 export const BUILTIN_SINGLE_ASSET_URLS: Record<string, string> = {
   circle: circlePng,
   crit: critPng,
+  fire: firePng,
   fireplace_smoke: fireplaceSmokePng,
   snowflake: snowflakePng,
   soft_sparkle: softSparklePng,
@@ -40,12 +47,17 @@ export const BUILTIN_FLIPBOOK_ASSET_URLS: Record<string, string> = {
   bubble_pop: bubblePopPng,
   circling_flame: circlingFlamePng,
   crit_blood: critBloodPng,
+  debris: debrisPng,
+  dust_puff: dustPuffPng,
   flame: flamePng,
+  geyser_fire: geyserFirePng,
   glowing_light_large: glowingLightLargePng,
   glowing_light_small: glowingLightSmallPng,
   light_glow: lightGlowPng,
   out_in: outInPng,
   ripple: ripplePng,
+  smoke_dust: smokeDustPng,
+  smoke_puff: smokePuffPng,
   spinning_flame: spinningFlamePng,
   spiral: spiralPng,
 };

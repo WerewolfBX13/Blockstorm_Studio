@@ -2,8 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { X, Copy, Check, Download, Archive, Code } from 'lucide-react';
 import { ParticleProjectState } from '../types/particle';
 import { EditorMode, VfxProjectState } from '../types/vfx';
+import { SandstormExportFormat, SandstormProjectState } from '../types/sandstorm';
 import { MINECRAFT_TARGETS, generateSnowstormJson } from '../engine/snowstormExport';
 import { generateVfxJson } from '../engine/vfxExport';
+import {
+  generateSandstormModJson,
+  generateSandstormSnowstormJson,
+} from '../engine/sandstormExport';
 import { buildNeoForgeZipBlob, generateNeoForgeModFiles } from '../engine/neoforgeExport';
 
 interface ExportModalProps {
@@ -12,8 +17,10 @@ interface ExportModalProps {
   editorMode: EditorMode;
   state: ParticleProjectState;
   vfxState: VfxProjectState;
+  sandstormState?: SandstormProjectState;
   onClose: () => void;
   onDownload: () => void;
+  onDownloadSandstorm?: (format: SandstormExportFormat) => void;
 }
 
 export const ExportModal: React.FC<ExportModalProps> = React.memo(({
@@ -22,12 +29,16 @@ export const ExportModal: React.FC<ExportModalProps> = React.memo(({
   editorMode,
   state,
   vfxState,
+  sandstormState,
   onClose,
   onDownload,
+  onDownloadSandstorm,
 }) => {
   const [copied, setCopied] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
+  const [sandstormFormat, setSandstormFormat] = useState<SandstormExportFormat>('mod_json');
   const isVfx = editorMode === 'blockstorm_vfx';
+  const isSandstorm = editorMode === 'sandstorm' && Boolean(sandstormState);
 
   const neoforgeFiles = useMemo(() => {
     if (!isOpen || (!isVfx && state.minecraftTarget !== 'neoforge_1_21_1')) return [];
@@ -36,12 +47,21 @@ export const ExportModal: React.FC<ExportModalProps> = React.memo(({
 
   const formattedJson = useMemo(() => {
     if (!isOpen || mode !== 'json') return '';
+    if (isSandstorm && sandstormState) {
+      return JSON.stringify(
+        sandstormFormat === 'snowstorm'
+          ? generateSandstormSnowstormJson(sandstormState)
+          : generateSandstormModJson(sandstormState),
+        null,
+        2
+      );
+    }
     return JSON.stringify(
       isVfx ? generateVfxJson(vfxState) : generateSnowstormJson(state),
       null,
       2
     );
-  }, [isOpen, mode, isVfx, state, vfxState]);
+  }, [isOpen, mode, isVfx, isSandstorm, sandstormFormat, sandstormState, state, vfxState]);
 
   if (!isOpen) return null;
 
@@ -96,15 +116,23 @@ export const ExportModal: React.FC<ExportModalProps> = React.memo(({
               {mode === 'json'
                 ? isVfx
                   ? 'Blockstorm Shader VFX JSON (1.0.0)'
-                  : 'Snowstorm Particle JSON (1.10.0)'
+                  : isSandstorm
+                    ? sandstormFormat === 'snowstorm'
+                      ? 'Sandstorm → Bedrock Snowstorm JSON (1.10.0)'
+                      : 'Sandstorm Blockstorm Mod JSON (1.0.0)'
+                    : 'Snowstorm Particle JSON (1.10.0)'
                 : isVfx
                   ? 'Blockstorm Library Mod (NeoForge 1.21.1)'
-                  : 'Minecraft Compatibility Guide'}
+                  : isSandstorm
+                    ? 'Sandstorm Dual Export Compatibility'
+                    : 'Minecraft Compatibility Guide'}
             </h2>
             <p className="text-[11px] text-slate-400 mt-0.5 truncate">
               {isVfx
                 ? `${vfxState.identifier} · Target: NeoForge 1.21.1`
-                : `${state.identifier} · Target: ${compat.label}`}
+                : isSandstorm && sandstormState
+                  ? `${sandstormState.identifier} · Target: Blockstorm Mod + Bedrock Snowstorm`
+                  : `${state.identifier} · Target: ${compat.label}`}
             </p>
           </div>
           <button
@@ -213,9 +241,37 @@ export const ExportModal: React.FC<ExportModalProps> = React.memo(({
               </div>
             )
           ) : (
-            <pre className="p-3 sm:p-4 bg-[#0d0f13] border border-white/10 rounded-md text-xs font-mono text-slate-200 overflow-auto max-h-[50dvh] leading-relaxed">
-              {formattedJson}
-            </pre>
+            <div className="space-y-3">
+              {isSandstorm && (
+                <div className="flex items-center gap-1.5 bg-[#121418] p-1 rounded border border-white/10 w-fit">
+                  <button
+                    type="button"
+                    onClick={() => setSandstormFormat('mod_json')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+                      sandstormFormat === 'mod_json'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Blockstorm Mod (.sandstorm.json)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSandstormFormat('snowstorm')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+                      sandstormFormat === 'snowstorm'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Bedrock Snowstorm (.particle.json)
+                  </button>
+                </div>
+              )}
+              <pre className="p-3 sm:p-4 bg-[#0d0f13] border border-white/10 rounded-md text-xs font-mono text-slate-200 overflow-auto max-h-[50dvh] leading-relaxed">
+                {formattedJson}
+              </pre>
+            </div>
           )}
         </div>
 
@@ -250,18 +306,39 @@ export const ExportModal: React.FC<ExportModalProps> = React.memo(({
               <span>{isZipping ? 'Generating ZIP...' : 'NeoForge Mod ZIP'}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={onDownload}
-            className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded cursor-pointer whitespace-nowrap ${
-              isVfx
-                ? 'bg-violet-500 hover:bg-violet-400 text-white'
-                : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
-            }`}
-          >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{isVfx ? 'Download .vfx.json' : 'Download .particle.json'}</span>
-          </button>
+          {isSandstorm && onDownloadSandstorm ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onDownloadSandstorm('snowstorm')}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded bg-[#121418] hover:bg-white/10 border border-amber-400/50 text-amber-200 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Download .particle.json</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDownloadSandstorm('mod_json')}
+                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Download .sandstorm.json</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={onDownload}
+              className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded cursor-pointer whitespace-nowrap ${
+                isVfx
+                  ? 'bg-violet-500 hover:bg-violet-400 text-white'
+                  : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+              }`}
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isVfx ? 'Download .vfx.json' : 'Download .particle.json'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

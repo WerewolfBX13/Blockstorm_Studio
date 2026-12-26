@@ -17,23 +17,35 @@ import { generateSnowstormJson } from './engine/snowstormExport';
 import { renameParticleIdentifier } from './engine/stateRules';
 import { ParticleProjectState } from './types/particle';
 import { BlockstormGlobalSettings, EditorMode, VfxProjectState } from './types/vfx';
+import { SandstormExportFormat, SandstormProjectState } from './types/sandstorm';
 import {
   DEFAULT_GLOBAL_SETTINGS,
   computeEffectiveShaderSettings,
   createInitialVfxState,
   renameVfxIdentifier,
 } from './engine/vfxPresets';
+import {
+  createInitialSandstormState,
+  renameSandstormIdentifier,
+} from './engine/sandstormPresets';
+import {
+  generateSandstormModJson,
+  generateSandstormSnowstormJson,
+} from './engine/sandstormExport';
 import { generateVfxJson } from './engine/vfxExport';
 import { TopBar } from './components/TopBar';
 import { LeftSidebar } from './components/LeftSidebar';
 import { VfxLeftSidebar } from './components/VfxLeftSidebar';
+import { SandstormLeftSidebar } from './components/SandstormLeftSidebar';
 import { Viewport3D } from './components/Viewport3D';
 import { RightSidebar } from './components/RightSidebar';
 import { VfxRightSidebar } from './components/VfxRightSidebar';
+import { SandstormRightSidebar } from './components/SandstormRightSidebar';
 import { ExportModal } from './components/ExportModal';
 import { BlockstormSettingsModal } from './components/BlockstormSettingsModal';
 import { CanvasRecorderHandle, startCanvasWebmRecording } from './utils/canvasRecorder';
 import { ViewportSize, computeStudioLayout } from './utils/mobileLayout';
+import { saveTextFileToDevice } from './utils/fileSave';
 
 const GLOBAL_SETTINGS_STORAGE_KEY = 'blockstorm_global_settings_v1';
 
@@ -86,6 +98,9 @@ export default function App() {
   const [vfxState, setVfxState] = useState<VfxProjectState>(() =>
     createInitialVfxState()
   );
+  const [sandstormState, setSandstormState] = useState<SandstormProjectState>(() =>
+    createInitialSandstormState()
+  );
   const [particleLibrary, setParticleLibrary] = useState<
     Record<string, ParticleProjectState>
   >({});
@@ -96,6 +111,7 @@ export default function App() {
   }>({ open: false, mode: 'json' });
   const [recentEvents, setRecentEvents] = useState<string[]>([]);
   const [recentVfxEvents, setRecentVfxEvents] = useState<string[]>([]);
+  const [recentSandstormEvents, setRecentSandstormEvents] = useState<string[]>([]);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [isRecordingPreview, setIsRecordingPreview] = useState(false);
   const [recordingProgress, setRecordingProgress] = useState(0);
@@ -154,6 +170,30 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [modalState.open, settingsOpen]);
+
+  // Disable browser copy, cut, and paste outside editable inputs
+  useEffect(() => {
+    const blockClipboard = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+    document.addEventListener('copy', blockClipboard);
+    document.addEventListener('cut', blockClipboard);
+    document.addEventListener('paste', blockClipboard);
+    return () => {
+      document.removeEventListener('copy', blockClipboard);
+      document.removeEventListener('cut', blockClipboard);
+      document.removeEventListener('paste', blockClipboard);
+    };
+  }, []);
 
   const effectiveVfxState = useMemo<VfxProjectState>(
     () => ({
@@ -223,13 +263,27 @@ export default function App() {
     });
   }, []);
 
+  const handleSandstormEventTriggered = useCallback((msg: string) => {
+    setRecentSandstormEvents((prev) => {
+      if (prev[0] === msg) return prev;
+      return [msg, ...prev].slice(0, 8);
+    });
+  }, []);
+
   const handleToggleEditorMode = useCallback(() => {
     setEditorMode((prev) => {
-      const next: EditorMode = prev === 'vanilla' ? 'blockstorm_vfx' : 'vanilla';
+      const next: EditorMode =
+        prev === 'vanilla'
+          ? 'blockstorm_vfx'
+          : prev === 'blockstorm_vfx'
+            ? 'sandstorm'
+            : 'vanilla';
       showBanner(
         next === 'blockstorm_vfx'
           ? 'Switched to Blockstorm Particle Editor (VFX)'
-          : 'Switched to Vanilla Particle Editor'
+          : next === 'sandstorm'
+            ? 'Switched to Sandstorm Particle Editor (Liquid Goo)'
+            : 'Switched to Vanilla Particle Editor'
       );
       return next;
     });
@@ -239,6 +293,8 @@ export default function App() {
     (nextId: string) => {
       if (editorMode === 'blockstorm_vfx') {
         setVfxState((prev) => renameVfxIdentifier(prev, nextId));
+      } else if (editorMode === 'sandstorm') {
+        setSandstormState((prev) => renameSandstormIdentifier(prev, nextId));
       } else {
         setState((prev) => renameParticleIdentifier(prev, nextId));
       }
@@ -266,58 +322,81 @@ export default function App() {
     [registerLibraryVfx, showBanner]
   );
 
+  const handleImportSandstorm = useCallback(
+    (loaded: SandstormProjectState) => {
+      setSandstormState(loaded);
+      setRecentSandstormEvents([]);
+      showBanner(`Loaded ${loaded.identifier}`);
+    },
+    [showBanner]
+  );
+
+  const handleDownloadSandstorm = useCallback(
+    (format?: SandstormExportFormat) => {
+      const targetFmt = format || sandstormState.exportFormat;
+      const jsonObj =
+        targetFmt === 'snowstorm'
+          ? generateSandstormSnowstormJson(sandstormState)
+          : generateSandstormModJson(sandstormState);
+      const jsonText = JSON.stringify(jsonObj, null, 2);
+      const slug = (sandstormState.identifier.split(':').pop() || 'sandstorm').replace(
+        /[^a-z0-9_-]/gi,
+        '_'
+      );
+      const ext = targetFmt === 'snowstorm' ? '.particle.json' : '.sandstorm.json';
+      const filename = `${slug}${ext}`;
+
+      void saveTextFileToDevice(filename, jsonText, 'application/json').then((res) => {
+        showBanner(`Saved ${res.savedPath}`);
+      });
+    },
+    [sandstormState, showBanner]
+  );
+
   const handleDownloadJson = useCallback(() => {
+    if (editorMode === 'sandstorm') {
+      handleDownloadSandstorm();
+      return;
+    }
     if (editorMode === 'blockstorm_vfx') {
       registerLibraryVfx(vfxState);
       const jsonObj = generateVfxJson(vfxState);
       const jsonText = JSON.stringify(jsonObj, null, 2);
-      const blob = new Blob([jsonText], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
       const slug = (vfxState.identifier.split(':').pop() || 'vfx').replace(
         /[^a-z0-9_-]/gi,
         '_'
       );
       const filename = `${slug}.vfx.json`;
 
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      showBanner(`Saved ${filename}`);
+      void saveTextFileToDevice(filename, jsonText, 'application/json').then((res) => {
+        showBanner(`Saved ${res.savedPath}`);
+      });
       return;
     }
 
     registerLibraryParticle(state);
     const jsonObj = generateSnowstormJson(state);
     const jsonText = JSON.stringify(jsonObj, null, 2);
-    const blob = new Blob([jsonText], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
     const slug = (state.identifier.split(':').pop() || 'particle').replace(
       /[^a-z0-9_-]/gi,
       '_'
     );
     const filename = `${slug}.particle.json`;
 
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
-    showBanner(`Saved ${filename}`);
-  }, [editorMode, state, vfxState, registerLibraryParticle, registerLibraryVfx, showBanner]);
+    void saveTextFileToDevice(filename, jsonText, 'application/json').then((res) => {
+      showBanner(`Saved ${res.savedPath}`);
+    });
+  }, [editorMode, state, vfxState, handleDownloadSandstorm, registerLibraryParticle, registerLibraryVfx, showBanner]);
 
   const handleResetProject = useCallback(() => {
     if (editorMode === 'blockstorm_vfx') {
       setVfxState(createInitialVfxState());
       setRecentVfxEvents([]);
       showBanner('Reset Blockstorm VFX defaults');
+    } else if (editorMode === 'sandstorm') {
+      setSandstormState(createInitialSandstormState());
+      setRecentSandstormEvents([]);
+      showBanner('Reset Sandstorm defaults');
     } else {
       setState(createInitialProjectState());
       setRecentEvents([]);
@@ -361,10 +440,16 @@ export default function App() {
         ? 0
         : editorMode === 'blockstorm_vfx'
           ? Math.max(0.8, vfxState.shape.duration)
-          : Math.min(6, Math.max(1.8, state.emission.particleLifetime + 0.6));
+          : editorMode === 'sandstorm'
+            ? Math.min(6, Math.max(1.4, sandstormState.emitter.lifetime + 0.8))
+            : Math.min(6, Math.max(1.8, state.emission.particleLifetime + 0.6));
 
     const filenameBase =
-      editorMode === 'blockstorm_vfx' ? vfxState.identifier : state.identifier;
+      editorMode === 'blockstorm_vfx'
+        ? vfxState.identifier
+        : editorMode === 'sandstorm'
+          ? sandstormState.identifier
+          : state.identifier;
 
     setIsRecordingPreview(true);
     setRecordingProgress(0);
@@ -405,6 +490,8 @@ export default function App() {
     editorMode,
     vfxState.shape.duration,
     vfxState.identifier,
+    sandstormState.emitter.lifetime,
+    sandstormState.identifier,
     state.emission.particleLifetime,
     state.identifier,
     handleDownloadJson,
@@ -412,6 +499,7 @@ export default function App() {
   ]);
 
   const isVfx = editorMode === 'blockstorm_vfx';
+  const isSandstorm = editorMode === 'sandstorm';
 
   const controlsPanelContent = isVfx ? (
     <VfxLeftSidebar
@@ -422,6 +510,13 @@ export default function App() {
       onRegisterLibraryParticle={registerLibraryParticle}
       onRegisterLibraryVfx={registerLibraryVfx}
       recentEvents={recentVfxEvents}
+      unlockParameters={globalSettings.unlockParameters}
+    />
+  ) : isSandstorm ? (
+    <SandstormLeftSidebar
+      state={sandstormState}
+      onChangeState={setSandstormState}
+      recentEvents={recentSandstormEvents}
       unlockParameters={globalSettings.unlockParameters}
     />
   ) : (
@@ -445,6 +540,22 @@ export default function App() {
       onChangeState={setVfxState}
       onImportVfx={handleImportVfx}
       onSaveVfxJson={handleDownloadJson}
+      onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
+      isRecordingPreview={isRecordingPreview}
+      recordingProgress={recordingProgress}
+      recordIncludeJson={recordIncludeJson}
+      recordCycleMode={recordCycleMode}
+      onToggleRecordIncludeJson={setRecordIncludeJson}
+      onChangeRecordCycleMode={setRecordCycleMode}
+      onStartRenderPreview={handleStartRenderPreview}
+      onStopRenderPreview={handleStopRenderPreview}
+    />
+  ) : isSandstorm ? (
+    <SandstormRightSidebar
+      state={sandstormState}
+      onChangeState={setSandstormState}
+      onImportSandstorm={handleImportSandstorm}
+      onSaveJson={handleDownloadSandstorm}
       onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
       isRecordingPreview={isRecordingPreview}
       recordingProgress={recordingProgress}
@@ -481,7 +592,7 @@ export default function App() {
     >
       <TopBar
         editorMode={editorMode}
-        identifier={isVfx ? vfxState.identifier : state.identifier}
+        identifier={isVfx ? vfxState.identifier : isSandstorm ? sandstormState.identifier : state.identifier}
         target={state.minecraftTarget}
         layoutMode={layout.mode}
         onToggleEditorMode={handleToggleEditorMode}
@@ -498,7 +609,7 @@ export default function App() {
         <div
           role="status"
           className={`fixed top-12 right-[max(0.75rem,env(safe-area-inset-right))] z-40 px-3 py-1.5 rounded text-white text-xs font-semibold shadow-lg ${
-            isVfx ? 'bg-violet-600' : 'bg-emerald-600'
+            isVfx ? 'bg-violet-600' : isSandstorm ? 'bg-amber-600' : 'bg-emerald-600'
           }`}
         >
           {statusBanner}
@@ -535,7 +646,9 @@ export default function App() {
                     landscapePanel === 'controls'
                       ? isVfx
                         ? 'bg-violet-500/25 text-violet-200'
-                        : 'bg-sky-500/20 text-sky-300'
+                        : isSandstorm
+                          ? 'bg-amber-500/25 text-amber-200'
+                          : 'bg-sky-500/20 text-sky-300'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -550,7 +663,9 @@ export default function App() {
                     landscapePanel === 'palette'
                       ? isVfx
                         ? 'bg-violet-500/25 text-violet-200'
-                        : 'bg-sky-500/20 text-sky-300'
+                        : isSandstorm
+                          ? 'bg-amber-500/25 text-amber-200'
+                          : 'bg-sky-500/20 text-sky-300'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -595,6 +710,7 @@ export default function App() {
           editorMode={editorMode}
           state={state}
           vfxState={effectiveVfxState}
+          sandstormState={sandstormState}
           particleLibrary={particleLibrary}
           vfxLibrary={vfxLibrary}
           isCompactViewport={layout.isCompactHeight}
@@ -602,8 +718,10 @@ export default function App() {
           isRecordingPreview={isRecordingPreview}
           onChangeState={setState}
           onChangeVfxState={setVfxState}
+          onChangeSandstormState={setSandstormState}
           onEventTriggered={handleEventTriggered}
           onVfxEventTriggered={handleVfxEventTriggered}
+          onSandstormEventTriggered={handleSandstormEventTriggered}
           onViewportReady={handleViewportReady}
         />
 
@@ -639,7 +757,9 @@ export default function App() {
               mobileTab === 'viewport'
                 ? isVfx
                   ? 'text-violet-300 font-semibold'
-                  : 'text-sky-300 font-semibold'
+                  : isSandstorm
+                    ? 'text-amber-300 font-semibold'
+                    : 'text-sky-300 font-semibold'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -654,7 +774,9 @@ export default function App() {
               mobileTab === 'controls'
                 ? isVfx
                   ? 'text-violet-300 font-semibold'
-                  : 'text-sky-300 font-semibold'
+                  : isSandstorm
+                    ? 'text-amber-300 font-semibold'
+                    : 'text-sky-300 font-semibold'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -669,7 +791,9 @@ export default function App() {
               mobileTab === 'palette'
                 ? isVfx
                   ? 'text-violet-300 font-semibold'
-                  : 'text-sky-300 font-semibold'
+                  : isSandstorm
+                    ? 'text-amber-300 font-semibold'
+                    : 'text-sky-300 font-semibold'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -694,8 +818,10 @@ export default function App() {
         editorMode={editorMode}
         state={state}
         vfxState={vfxState}
+        sandstormState={sandstormState}
         onClose={() => setModalState((prev) => ({ ...prev, open: false }))}
         onDownload={handleDownloadJson}
+        onDownloadSandstorm={handleDownloadSandstorm}
       />
 
       <BlockstormSettingsModal

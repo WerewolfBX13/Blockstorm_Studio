@@ -1,7 +1,7 @@
 import { ParticleProjectState } from './particle';
 import type { OrbitDirectionStyle } from '../engine/orbitMath';
 
-export type EditorMode = 'vanilla' | 'blockstorm_vfx';
+export type EditorMode = 'vanilla' | 'blockstorm_vfx' | 'sandstorm';
 
 export const VFX_PRESETS = [
   'Acid Hazard',

@@ -249,6 +249,14 @@ export interface LocationSettings {
 
 export type TextureMode = 'single' | 'flipbook' | 'spritesheet';
 
+export interface ColorRampSettings {
+  enabled: boolean;
+  primary: string;
+  secondary: string;
+  accent: string;
+  rainbow: boolean;
+}
+
 export interface TextureSettings {
   mode: TextureMode;
   presetId: string;
@@ -257,6 +265,7 @@ export interface TextureSettings {
   tintColor: string;
   noTint: boolean;
   blendMode: 'alpha' | 'add';
+  colorRamp?: ColorRampSettings;
   flipbook: {
     presetId?: string;
     name: string;

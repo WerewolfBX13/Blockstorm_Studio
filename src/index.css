@@ -98,6 +98,10 @@ input[type='range'].accent-violet-400::-webkit-slider-thumb {
   background: #a78bfa;
 }
 
+input[type='range'].accent-amber-400::-webkit-slider-thumb {
+  background: #f59e0b;
+}
+
 input[type='range']::-moz-range-track {
   height: 8px;
   border-radius: 0;
@@ -116,6 +120,10 @@ input[type='range']::-moz-range-thumb {
 
 input[type='range'].accent-violet-400::-moz-range-thumb {
   background: #a78bfa;
+}
+
+input[type='range'].accent-amber-400::-moz-range-thumb {
+  background: #f59e0b;
 }
 
 /* Hide browser-native number spin arrows so custom - / + buttons stay clean */

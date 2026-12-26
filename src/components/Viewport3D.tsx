@@ -31,6 +31,7 @@ import {
   DEFAULT_ENTITY_COLLIDERS,
   ParticleSimulationEngine,
   SimParticle,
+  getCollidersForState,
 } from '../engine/particleKinematics';
 import {
   getBuiltinFlipbookAssetUrl,
@@ -40,8 +41,14 @@ import {
   renderBuiltinTextureCanvas,
 } from '../utils/proceduralTextures';
 import { EditorMode, VfxProjectState, VfxSpawnTarget } from '../types/vfx';
+import { SandstormProjectState } from '../types/sandstorm';
+import {
+  createDefaultCustomMesh,
+  getCustomMeshDirectionVector,
+} from '../engine/sandstormPresets';
 import { resolveChainedVfxState } from '../engine/vfxImport';
 import { VfxViewportController, VfxEventCallbacks } from './VfxViewportController';
+import { SandstormViewportController } from './SandstormViewportController';
 import { soundSynth } from '../utils/soundSynth';
 import { computeViewportHelperVisibility } from '../utils/viewportVisibility';
 
@@ -49,6 +56,7 @@ interface Viewport3DProps {
   editorMode: EditorMode;
   state: ParticleProjectState;
   vfxState: VfxProjectState;
+  sandstormState: SandstormProjectState;
   particleLibrary: Record<string, ParticleProjectState>;
   vfxLibrary: Record<string, VfxProjectState>;
   isCompactViewport?: boolean;
@@ -56,8 +64,10 @@ interface Viewport3DProps {
   isRecordingPreview?: boolean;
   onChangeState: (updater: (prev: ParticleProjectState) => ParticleProjectState) => void;
   onChangeVfxState: (updater: (prev: VfxProjectState) => VfxProjectState) => void;
+  onChangeSandstormState?: (updater: (prev: SandstormProjectState) => SandstormProjectState) => void;
   onEventTriggered: (msg: string) => void;
   onVfxEventTriggered: (msg: string) => void;
+  onSandstormEventTriggered?: (msg: string) => void;
   onViewportReady?: (api: {
     getCanvas: () => HTMLCanvasElement | null;
     restartSimulation: () => void;
@@ -74,6 +84,17 @@ const _scale = new THREE.Vector3();
 const _mat4 = new THREE.Matrix4();
 const _color = new THREE.Color();
 const _euler = new THREE.Euler();
+const _dragRaycaster = new THREE.Raycaster();
+const _dragMouse = new THREE.Vector2();
+const _dragPlane = new THREE.Plane();
+const _dragHit = new THREE.Vector3();
+const _dragStartWorld = new THREE.Vector3();
+const _dragDeltaWorld = new THREE.Vector3();
+const _dragDeltaLocal = new THREE.Vector3();
+const _dragCageQuat = new THREE.Quaternion();
+const _dragCamDir = new THREE.Vector3();
+const _dragHandlePos = new THREE.Vector3();
+const _dragDirVec = new THREE.Vector3();
 
 const VIEW_MODES: { id: ViewMode; label: string; title?: string }[] = [
   { id: 'default', label: 'Default' },
@@ -338,6 +359,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   editorMode,
   state,
   vfxState,
+  sandstormState,
   particleLibrary,
   vfxLibrary,
   isCompactViewport = false,
@@ -345,8 +367,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   isRecordingPreview = false,
   onChangeState,
   onChangeVfxState,
+  onChangeSandstormState,
   onEventTriggered,
   onVfxEventTriggered,
+  onSandstormEventTriggered,
   onViewportReady,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -354,31 +378,42 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const editorModeRef = useRef(editorMode);
   const stateRef = useRef(state);
   const vfxStateRef = useRef(vfxState);
+  const sandstormStateRef = useRef(sandstormState);
   const libraryRef = useRef(particleLibrary);
   const vfxLibraryRef = useRef(vfxLibrary);
   const isRecordingPreviewRef = useRef(isRecordingPreview);
   const onChangeRef = useRef(onChangeState);
   const onChangeVfxRef = useRef(onChangeVfxState);
+  const onChangeSandstormRef = useRef(onChangeSandstormState);
   const onEventRef = useRef(onEventTriggered);
   const onVfxEventRef = useRef(onVfxEventTriggered);
+  const onSandstormEventRef = useRef(onSandstormEventTriggered);
   const onViewportReadyRef = useRef(onViewportReady);
 
   editorModeRef.current = editorMode;
   stateRef.current = state;
   vfxStateRef.current = vfxState;
+  sandstormStateRef.current = sandstormState;
   libraryRef.current = particleLibrary;
   vfxLibraryRef.current = vfxLibrary;
   isRecordingPreviewRef.current = isRecordingPreview;
   onChangeRef.current = onChangeState;
   onChangeVfxRef.current = onChangeVfxState;
+  onChangeSandstormRef.current = onChangeSandstormState;
   onEventRef.current = onEventTriggered;
   onVfxEventRef.current = onVfxEventTriggered;
+  onSandstormEventRef.current = onSandstormEventTriggered;
   onViewportReadyRef.current = onViewportReady;
 
   const engineRef = useRef<ParticleSimulationEngine>(new ParticleSimulationEngine());
   const vfxControllerRef = useRef<VfxViewportController | null>(null);
+  const sandstormControllerRef = useRef<SandstormViewportController | null>(null);
   const clearChainedVfxRef = useRef<(() => void) | null>(null);
   const [activeCount, setActiveCount] = useState(0);
+  const [sandstormCount, setSandstormCount] = useState(0);
+  const [slowMo, setSlowMo] = useState(false);
+  const slowMoRef = useRef(false);
+  slowMoRef.current = slowMo;
   const [webglError, setWebglError] = useState<string | null>(null);
   const [activePaneOverlays, setActivePaneOverlays] = useState<
     { id: string; name: string; screenRect: { top: string; left: string; width: string; height: string } }[]
@@ -391,8 +426,37 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   useEffect(() => {
     engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
     vfxControllerRef.current?.resetCycle();
+    sandstormControllerRef.current?.reset();
     clearChainedVfxRef.current?.();
   }, [editorMode]);
+
+  useEffect(() => {
+    if (editorMode === 'sandstorm') {
+      sandstormControllerRef.current?.reset();
+    }
+  }, [sandstormState.preset, editorMode]);
+
+  // Slow Motion toggle via 'S' key (ignored when typing inside inputs/textareas/selects)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (e.key.toLowerCase() !== 's') return;
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setSlowMo((prev) => !prev);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Mount Three.js once
   useEffect(() => {
@@ -453,6 +517,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       restartSimulation: () => {
         engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
         vfxControllerRef.current?.resetCycle();
+        sandstormControllerRef.current?.reset();
         clearChainedVfxRef.current?.();
         onChangeRef.current((p) => ({ ...p, isPlaying: true }));
       },
@@ -531,8 +596,71 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       bottomView.orb,
     ];
 
-    // Pointer event handling for independent orbit controls per pane
+    // Custom Mesh red tail sphere drag state + Slow-Mo double-tap state
+    let isDraggingTail = false;
+    let tailDragStartSegLen = 1.4;
+    let tailDragSegIndex = 0;
+    let tailDragDir: [number, number, number] = [1, 0, 0];
+    let lastHoverCheck = 0;
+    let lastTapTime = 0;
+    let lastSlowMoToggle = 0;
+
+    const triggerSlowMoToggle = () => {
+      const now = performance.now();
+      if (now - lastSlowMoToggle < 250) return;
+      lastSlowMoToggle = now;
+      setSlowMo((prev) => !prev);
+    };
+
+    const updateDragMouse = (e: PointerEvent | MouseEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      _dragMouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      _dragMouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    };
+
+    // Pointer event handling for independent orbit controls per pane + Custom Mesh tail dragging
     const handlePointerDown = (e: PointerEvent) => {
+      if (
+        editorModeRef.current === 'sandstorm' &&
+        sandstormStateRef.current.emitter.shape === 'mesh' &&
+        stateRef.current.viewMode === 'default' &&
+        sandstormControllerRef.current
+      ) {
+        const tailHandle = sandstormControllerRef.current.getCustomMeshTailHandle();
+        if (tailHandle) {
+          updateDragMouse(e);
+          _dragRaycaster.setFromCamera(_dragMouse, defaultCamera);
+          const hits = _dragRaycaster.intersectObject(tailHandle, false);
+          if (hits.length > 0) {
+            const cm =
+              sandstormStateRef.current.emitter.customMesh ??
+              createDefaultCustomMesh('right', 0.28);
+            const segIdx = Math.max(0, cm.segments.length - 1);
+            const seg = cm.segments[segIdx];
+            const dir = getCustomMeshDirectionVector(cm.direction);
+            tailDragDir = dir;
+            tailDragSegIndex = segIdx;
+            tailDragStartSegLen = Math.max(
+              0.25,
+              (seg.end[0] - seg.start[0]) * dir[0] +
+                (seg.end[1] - seg.start[1]) * dir[1] +
+                (seg.end[2] - seg.start[2]) * dir[2]
+            );
+            tailHandle.getWorldPosition(_dragHandlePos);
+            defaultCamera.getWorldDirection(_dragCamDir).negate();
+            _dragPlane.setFromNormalAndCoplanarPoint(_dragCamDir, _dragHandlePos);
+            _dragRaycaster.ray.intersectPlane(_dragPlane, _dragStartWorld);
+            isDraggingTail = true;
+            defaultOrbit.enabled = false;
+            transformControls.enabled = false;
+            renderer.domElement.setPointerCapture?.(e.pointerId);
+            renderer.domElement.style.cursor = 'grabbing';
+            e.stopPropagation();
+            return;
+          }
+        }
+      }
+
       if (stateRef.current.viewMode === 'default') {
         defaultOrbit.enabled = true;
         allControls.forEach((c) => {
@@ -581,7 +709,99 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
     };
 
+    const handlePointerMove = (e: PointerEvent) => {
+      if (isDraggingTail) {
+        updateDragMouse(e);
+        _dragRaycaster.setFromCamera(_dragMouse, defaultCamera);
+        if (_dragRaycaster.ray.intersectPlane(_dragPlane, _dragHit)) {
+          _dragDeltaWorld.subVectors(_dragHit, _dragStartWorld);
+          const rot = sandstormStateRef.current.emitter.cageRotation || [0, 0, 0];
+          _euler.set(
+            THREE.MathUtils.degToRad(rot[0]),
+            THREE.MathUtils.degToRad(rot[1]),
+            THREE.MathUtils.degToRad(rot[2])
+          );
+          _dragCageQuat.setFromEuler(_euler).invert();
+          _dragDeltaLocal.copy(_dragDeltaWorld).applyQuaternion(_dragCageQuat);
+          _dragDirVec.set(tailDragDir[0], tailDragDir[1], tailDragDir[2]);
+          const proj = _dragDeltaLocal.dot(_dragDirVec);
+          const nextLen = Math.max(0.25, Math.min(12.0, tailDragStartSegLen + proj));
+          onChangeSandstormRef.current?.((prev) => {
+            const cm = prev.emitter.customMesh ?? createDefaultCustomMesh('right', 0.28);
+            const idx = Math.min(tailDragSegIndex, cm.segments.length - 1);
+            const segments = cm.segments.map((s, i) => {
+              if (i !== idx) return s;
+              return {
+                ...s,
+                end: [
+                  Number((s.start[0] + tailDragDir[0] * nextLen).toFixed(3)),
+                  Number((s.start[1] + tailDragDir[1] * nextLen).toFixed(3)),
+                  Number((s.start[2] + tailDragDir[2] * nextLen).toFixed(3)),
+                ] as [number, number, number],
+              };
+            });
+            return {
+              ...prev,
+              emitter: {
+                ...prev.emitter,
+                customMesh: { ...cm, segments },
+              },
+            };
+          });
+        }
+        return;
+      }
+
+      // Throttled hover cursor feedback on red tail sphere
+      if (
+        editorModeRef.current === 'sandstorm' &&
+        sandstormStateRef.current.emitter.shape === 'mesh' &&
+        stateRef.current.viewMode === 'default' &&
+        sandstormControllerRef.current
+      ) {
+        const now = performance.now();
+        if (now - lastHoverCheck < 50) return;
+        lastHoverCheck = now;
+        const tailHandle = sandstormControllerRef.current.getCustomMeshTailHandle();
+        if (tailHandle) {
+          updateDragMouse(e);
+          _dragRaycaster.setFromCamera(_dragMouse, defaultCamera);
+          const hits = _dragRaycaster.intersectObject(tailHandle, false);
+          renderer.domElement.style.cursor = hits.length > 0 ? 'grab' : '';
+        }
+      } else if (renderer.domElement.style.cursor) {
+        renderer.domElement.style.cursor = '';
+      }
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (isDraggingTail) {
+        isDraggingTail = false;
+        defaultOrbit.enabled = true;
+        renderer.domElement.releasePointerCapture?.(e.pointerId);
+        renderer.domElement.style.cursor = '';
+        return;
+      }
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+        const now = performance.now();
+        if (now - lastTapTime < 320) {
+          lastTapTime = 0;
+          triggerSlowMoToggle();
+        } else {
+          lastTapTime = now;
+        }
+      }
+    };
+
+    const handleDoubleClick = () => {
+      triggerSlowMoToggle();
+    };
+
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
+    renderer.domElement.addEventListener('pointermove', handlePointerMove);
+    renderer.domElement.addEventListener('pointerup', handlePointerUp);
+    renderer.domElement.addEventListener('pointercancel', handlePointerUp);
+    renderer.domElement.addEventListener('dblclick', handleDoubleClick);
 
     // 3-Point Studio Lighting
     const hemi = new THREE.HemisphereLight(0xa5c4ff, 0x1c1e26, 0.75);
@@ -961,6 +1181,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     vfxController.rootGroup.visible = editorModeRef.current === 'blockstorm_vfx';
     vfxControllerRef.current = vfxController;
 
+    // Sandstorm Screen-Space Liquid Metaballs Controller
+    const sandstormController = new SandstormViewportController(scene, isSoftwareGl);
+    sandstormControllerRef.current = sandstormController;
+
     const MAX_CHAINED_VFX_SLOTS = 6;
     const MAX_VFX_CHAIN_DEPTH = 4;
     interface ChainedVfxSlot {
@@ -1141,7 +1365,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       wardenGroup.visible = vis.showWarden;
       endermanGroup.visible = vis.showEnderman;
       locatorGroup.visible = vis.showLocator;
-      transformControls.enabled = vis.showGizmo;
+      transformControls.enabled = vis.showGizmo && !isDraggingTail;
       gizmoHelper.visible = vis.showGizmo;
       facingArrow.visible = vis.showFacingArrow;
 
@@ -1196,6 +1420,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           renderer.render(scene, defaultCamera);
         }
 
+        if (editorModeRef.current === 'sandstorm') {
+          sandstormController.renderLiquidOverlay(renderer, defaultCamera);
+        }
+
         if (appliedShake) {
           defaultCamera.position.copy(savedCamPos);
           defaultCamera.rotation.copy(savedCamRot);
@@ -1226,6 +1454,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           renderer.setViewport(px, py, pw, ph);
           orb.update();
           renderer.render(scene, cam);
+          if (editorModeRef.current === 'sandstorm') {
+            sandstormController.renderLiquidOverlay(renderer, cam);
+          }
         };
 
         if (cur.viewMode === 'quad') {
@@ -1260,7 +1491,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       frameCounter += 1;
 
       const now = performance.now();
-      const rawDt = Math.max(0.001, (now - lastTime) / 1000);
+      const simScale = slowMoRef.current ? 0.25 : 1.0;
+      const rawDt = Math.max(0.001, (now - lastTime) / 1000) * simScale;
       const dt = Math.min(0.05, rawDt);
       lastTime = now;
 
@@ -1590,6 +1822,49 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }
       }
 
+      // Step Sandstorm Liquid Metaballs Controller when active
+      const isSandstormMode = editorModeRef.current === 'sandstorm';
+      let currentSandstormCount = 0;
+      if (isSandstormMode) {
+        const curSS = sandstormStateRef.current;
+        const ssColliders = getCollidersForState(cur);
+        const ssSceneColliders = {
+          blocks: ssColliders.blocks,
+          entities: ssColliders.entities,
+          showBlocks: cur.showBlockColliders,
+          showEntities: cur.showEntityCollider && cur.mobEntity !== 'none',
+        };
+        const ssDt = isSoftwareGl ? Math.min(0.16, rawDt) : dt;
+        const ssSub = Math.max(1, Math.ceil(ssDt / 0.04));
+        const subStepDt = ssDt / ssSub;
+        for (let si = 0; si < ssSub; si++) {
+          currentSandstormCount = sandstormController.step(
+            subStepDt,
+            curSS,
+            cur.isPlaying,
+            cur.playbackMode,
+            (kind, node) => {
+              const label =
+                node.action === 'playSfx'
+                  ? `SFX (${node.sfxPreset || 'pop'})`
+                  : `${node.name} (${node.preset})`;
+              onSandstormEventRef.current?.(`${kind}: ${label}`);
+              if (node.action === 'playSfx' && !cur.sound.muted) {
+                soundSynth.playBuiltin(
+                  (node.sfxPreset as Parameters<typeof soundSynth.playBuiltin>[0]) || 'pop'
+                );
+              }
+            },
+            ssSceneColliders
+          );
+        }
+        if (!transformControls.dragging) {
+          locatorGroup.position.set(curSS.origin[0], curSS.origin[1], curSS.origin[2]);
+        }
+      } else {
+        sandstormController.hideWireframe();
+      }
+
       // Advance particle simulation with isolated per-layer SFX & Event routing
       engineRef.current.step(
         dt,
@@ -1700,7 +1975,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         },
         undefined,
         libraryRef.current,
-        { emitRoot: !isVfxMode }
+        { emitRoot: !isVfxMode && !isSandstormMode }
       );
 
       // Clear per-layer buckets
@@ -1712,7 +1987,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       const list = engineRef.current.particles;
       const count = Math.min(list.length, MAX_PARTICLES);
       // Ensure root texture layer stays warm in Vanilla mode or when vanilla particles exist
-      if (!isVfxMode || count > 0) {
+      if ((!isVfxMode && !isSandstormMode) || count > 0) {
         getOrCreateLayer(cur.texture);
       }
 
@@ -1794,6 +2069,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       if (now - lastUiSync > 140) {
         lastUiSync = now;
         setActiveCount(count);
+        setSandstormCount(currentSandstormCount);
       }
 
       // Update Screen Overlay Labels when ViewMode changes
@@ -1845,10 +2121,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
+      renderer.domElement.removeEventListener('pointermove', handlePointerMove);
+      renderer.domElement.removeEventListener('pointerup', handlePointerUp);
+      renderer.domElement.removeEventListener('pointercancel', handlePointerUp);
+      renderer.domElement.removeEventListener('dblclick', handleDoubleClick);
       allControls.forEach((c) => c.dispose());
       transformControls.dispose();
       vfxControllerRef.current = null;
       vfxController.dispose();
+      sandstormControllerRef.current = null;
+      sandstormController.dispose(scene);
       clearChainedVfxRef.current = null;
       for (const slot of chainedSlots) {
         slot.ctrl.dispose();
@@ -1878,6 +2160,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const handleReplayOnce = () => {
     engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
     vfxControllerRef.current?.resetCycle();
+    sandstormControllerRef.current?.reset();
     clearChainedVfxRef.current?.();
     onChangeState((p) => ({ ...p, playbackMode: 'once', isPlaying: true }));
   };
@@ -1889,6 +2172,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const handleRestart = () => {
     engineRef.current.reset(Math.floor(Math.random() * 10000) + 1);
     vfxControllerRef.current?.resetCycle();
+    sandstormControllerRef.current?.reset();
     clearChainedVfxRef.current?.();
     onChangeState((p) => ({ ...p, isPlaying: true }));
   };
@@ -1929,8 +2213,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       className="flex-1 min-w-0 relative bg-[#111318] flex flex-col overflow-hidden touch-none"
       data-testid="viewport-canvas-wrap"
       data-editor-mode={editorMode}
-      data-particle-count={activeCount}
+      data-particle-count={editorMode === 'sandstorm' ? sandstormCount : activeCount}
       data-recording-preview={isRecordingPreview ? 'true' : 'false'}
+      data-slow-mo={slowMo ? 'true' : 'false'}
     >
       {/* Top Center View Mode Selector Bar */}
       <div
@@ -1981,6 +2266,18 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 {activeCount > 0 ? ` + ${activeCount} bursts` : ''}
               </span>
             </>
+          ) : editorMode === 'sandstorm' ? (
+            <>
+              <span className="font-semibold text-amber-300">{sandstormState.preset}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums capitalize">
+                {sandstormState.particleMesh} · {sandstormState.emitter.shape.replace('_', ' ')}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {sandstormState.particleMesh === 'sprite' ? 'Sprites' : 'Goo'}: {sandstormCount}/{sandstormState.emitter.particleAmount}
+              </span>
+            </>
           ) : (
             <>
               <span className="font-semibold text-slate-100">{state.flowPreset}</span>
@@ -1995,6 +2292,20 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             </>
           )}
         </div>
+      )}
+
+      {/* Subtle Slow Motion HUD badge (toggle via S key or double-tap) */}
+      {slowMo && (
+        <button
+          type="button"
+          onClick={() => setSlowMo(false)}
+          data-testid="slowmo-badge"
+          aria-live="polite"
+          title="Slow Motion active (press S or double-tap viewport to resume 1x)"
+          className="absolute top-14 right-3 z-20 px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-400/60 text-amber-200 text-[11px] font-mono font-semibold cursor-pointer"
+        >
+          Slow-Mo 0.25x
+        </button>
       )}
 
       {/* Dedicated WebGL Mount Container */}

@@ -1091,6 +1091,13 @@ export function createInitialProjectState(): ParticleProjectState {
       tintColor: initialPreset.tintColor,
       noTint: false,
       blendMode: initialPreset.blendMode,
+      colorRamp: {
+        enabled: false,
+        primary: initialPreset.tintColor,
+        secondary: '#0284c7',
+        accent: '#e0f2fe',
+        rainbow: false,
+      },
       flipbook: {
         presetId: 'energy_pulse',
         name: 'Energy Pulse 4x4 (Built-in)',

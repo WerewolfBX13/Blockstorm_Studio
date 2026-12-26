@@ -2,7 +2,7 @@ import React from 'react';
 import { Square, Video } from 'lucide-react';
 
 interface RenderPreviewSectionProps {
-  accentColor: 'violet' | 'sky';
+  accentColor: 'violet' | 'sky' | 'amber';
   isRecording: boolean;
   progress: number;
   includeJson: boolean;
@@ -27,15 +27,28 @@ export const RenderPreviewSection: React.FC<RenderPreviewSectionProps> = ({
   onStopRecording,
 }) => {
   const isViolet = accentColor === 'violet';
+  const isAmber = accentColor === 'amber';
   const activeTabClass = isViolet
     ? 'bg-violet-500 text-slate-950 font-semibold'
-    : 'bg-sky-500 text-slate-950 font-semibold';
+    : isAmber
+      ? 'bg-amber-500 text-slate-950 font-semibold'
+      : 'bg-sky-500 text-slate-950 font-semibold';
   const primaryBtnClass = isViolet
     ? 'bg-violet-500 hover:bg-violet-400 text-slate-950'
-    : 'bg-sky-500 hover:bg-sky-400 text-slate-950';
-  const accentCheckbox = isViolet ? 'accent-violet-400' : 'accent-sky-400';
-  const badgeText = isViolet ? 'text-violet-300' : 'text-sky-300';
-  const barBg = isViolet ? 'bg-violet-400' : 'bg-sky-400';
+    : isAmber
+      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+      : 'bg-sky-500 hover:bg-sky-400 text-slate-950';
+  const accentCheckbox = isViolet
+    ? 'accent-violet-400'
+    : isAmber
+      ? 'accent-amber-400'
+      : 'accent-sky-400';
+  const badgeText = isViolet
+    ? 'text-violet-300'
+    : isAmber
+      ? 'text-amber-300'
+      : 'text-sky-300';
+  const barBg = isViolet ? 'bg-violet-400' : isAmber ? 'bg-amber-400' : 'bg-sky-400';
 
   return (
     <section className="space-y-2.5">

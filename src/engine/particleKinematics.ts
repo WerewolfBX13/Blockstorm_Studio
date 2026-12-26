@@ -6,6 +6,7 @@ import {
 } from '../types/particle';
 import { createInitialProjectState, PRESET_DEFINITIONS } from './presets';
 import { computeOrbitOffset } from './orbitMath';
+import { sampleVariedParticleColor } from '../utils/colorRamp';
 
 export const MAX_CHAIN_DEPTH = 4;
 
@@ -877,8 +878,22 @@ export class ParticleSimulationEngine {
     const { lx, ly, lz, vx, vy, vz } = this.computeLocalOffsetAndVelocity(state);
     const origin = this.getEffectiveOrigin(state);
 
+    const pid = this.nextId++;
+    const ramp = state.texture.colorRamp;
+    const tintHex = state.texture.noTint
+      ? '#ffffff'
+      : ramp?.enabled
+        ? sampleVariedParticleColor(
+            ramp.secondary,
+            ramp.primary,
+            ramp.accent,
+            ramp.rainbow,
+            pid * 0.713
+          )
+        : state.texture.tintColor;
+
     const p: SimParticle = {
-      id: this.nextId++,
+      id: pid,
       x: origin.x + lx,
       y: origin.y + ly,
       z: origin.z + lz,
@@ -896,7 +911,7 @@ export class ParticleSimulationEngine {
       phase: this.rand() * Math.PI * 2,
       lifetimeEventFired: false,
       evolvedFromCollision: false,
-      tintHex: state.texture.noTint ? '#ffffff' : state.texture.tintColor,
+      tintHex,
       depth: 0,
       isChild: false,
       config: state,

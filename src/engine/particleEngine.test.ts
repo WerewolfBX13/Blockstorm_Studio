@@ -588,8 +588,8 @@ test('Multi-depth recursive .particle.json stacking executes real parameters and
 test('Built-in 16x16 static and vertical flipbook PNG assets catalog, export, and import cleanly', () => {
   const staticPngs = BUILTIN_STATIC_TEXTURES.filter((t) => t.hasAssetPng);
   const flipbookPngs = BUILTIN_FLIPBOOK_TEXTURES.filter((t) => t.hasAssetPng);
-  assert.equal(staticPngs.length, 7);
-  assert.equal(flipbookPngs.length, 12);
+  assert.equal(staticPngs.length, 8);
+  assert.equal(flipbookPngs.length, 17);
 
   let state = createInitialProjectState();
   state = {

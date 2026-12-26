@@ -1,0 +1,693 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  FIREBREATH_X_PRESETS,
+  SANDSTORM_CORE_PRESETS,
+  SandstormEmitterShape,
+} from '../types/sandstorm';
+import {
+  BUILTIN_FLIPBOOK_TEXTURES,
+  BUILTIN_STATIC_TEXTURES,
+} from '../types/builtinTextures';
+import {
+  SANDSTORM_PRESET_DEFINITIONS,
+  applySandstormPreset,
+  clampSandstormNumber,
+  collectSandstormTreeNodeNames,
+  countSandstormTreeNodes,
+  createEmptySandstormEvents,
+  createInitialSandstormState,
+  createNukeStarChainEvents,
+  renameSandstormIdentifier,
+} from './sandstormPresets';
+import { SandstormSimulationEngine } from './sandstormKinematics';
+import {
+  generateSandstormModJson,
+  generateSandstormSnowstormJson,
+  parseSandstormModJson,
+} from './sandstormExport';
+import {
+  DEFAULT_BLOCK_COLLIDERS,
+  DEFAULT_ENTITY_COLLIDERS,
+} from './particleKinematics';
+
+test('all 21 core presets and all 12 Firebreath X presets exist with valid finite parameters', () => {
+  assert.equal(SANDSTORM_CORE_PRESETS.length, 21);
+  assert.equal(FIREBREATH_X_PRESETS.length, 12);
+
+  for (const name of SANDSTORM_CORE_PRESETS) {
+    const def = SANDSTORM_PRESET_DEFINITIONS.find((p) => p.name === name);
+    assert.ok(def, `Missing core preset: ${name}`);
+    assert.equal(def.group, 'core');
+    assert.ok(Number.isFinite(def.emitter.lifetime), `${name} lifetime must be finite`);
+    assert.ok(Number.isFinite(def.fluid.viscosity), `${name} viscosity must be finite`);
+  }
+
+  for (const name of FIREBREATH_X_PRESETS) {
+    const def = SANDSTORM_PRESET_DEFINITIONS.find((p) => p.name === name);
+    assert.ok(def, `Missing Firebreath X preset: ${name}`);
+    assert.equal(def.group, 'firebreath_x');
+    assert.ok(Number.isFinite(def.emitter.particleAmount), `${name} particleAmount must be finite`);
+    assert.ok(Number.isFinite(def.fluid.surfaceTension), `${name} surfaceTension must be finite`);
+  }
+});
+
+test('registered built-in texture asset counts match pagination design', () => {
+  assert.equal(BUILTIN_STATIC_TEXTURES.length, 15);
+  assert.equal(BUILTIN_FLIPBOOK_TEXTURES.length, 18);
+});
+
+test('Nuke Star Chain contains the complete 4-stage recursive trigger hierarchy', () => {
+  const events = createNukeStarChainEvents();
+  const names = collectSandstormTreeNodeNames(events);
+
+  const expected = [
+    'Nuke_Star_Sparkle',
+    'Nuke_Star_Sphere_2',
+    'Nuke_Star_Sphere_3',
+    'Nuke_Star_Sparkle_2',
+    'Nuke_Star_Lighting',
+    'Nuke_Star_Column',
+    'Nuke_Star_Sparkle_3',
+    'Nuke_Star_Rings',
+  ];
+
+  for (const nodeName of expected) {
+    assert.ok(names.includes(nodeName), `Missing chain node: ${nodeName}`);
+  }
+  assert.equal(countSandstormTreeNodes(events), expected.length);
+});
+
+test('SandstormSimulationEngine spawns across all 12 emitter shapes and interpolates size/rotation', () => {
+  const shapes: SandstormEmitterShape[] = [
+    'box',
+    'sphere',
+    'cone',
+    'ring',
+    'mesh',
+    'cylinder',
+    'hemisphere',
+    'octahedron',
+    'hexagon_cylinder',
+    'hexagram',
+    'spiral',
+    'star',
+  ];
+  for (const shape of shapes) {
+    const engine = new SandstormSimulationEngine();
+    engine.reset(1234);
+    const state = createInitialSandstormState();
+    state.events = createEmptySandstormEvents();
+    state.emitter = {
+      ...state.emitter,
+      shape,
+      emissionRate: 120,
+      burstEnabled: false,
+      burstCount: 0,
+      initialSize: 0.2,
+      endSize: 1.0,
+      initialRotation: 0,
+      endRotation: 180,
+      disableParticleRotation: false,
+      lifetime: 1.0,
+    };
+
+    engine.step(0.05, state, true, 'loop');
+    assert.ok(engine.particles.length > 0, `Expected particles for shape ${shape}`);
+    const p0 = engine.particles[0];
+    assert.ok(Number.isFinite(p0.x) && Number.isFinite(p0.y) && Number.isFinite(p0.z));
+    const initialSize = p0.size;
+
+    for (let i = 0; i < 10; i++) {
+      engine.step(0.04, state, true, 'loop');
+    }
+    assert.ok(p0.size > initialSize, `Size should grow toward endSize for shape ${shape}`);
+    assert.ok(p0.rotation > 0, `Rotation should progress toward endRotation for shape ${shape}`);
+  }
+});
+
+test('boundToCage clamps particles inside emitter bounding box and respects cageRotation', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(99);
+  const state = createInitialSandstormState();
+  state.events = createEmptySandstormEvents();
+  state.origin = [0, 2, 0];
+  state.emitter = {
+    ...state.emitter,
+    shape: 'box',
+    dimensions: [1.0, 1.0, 1.0],
+    boundToCage: true,
+    cageRotation: [0, 45, 0],
+    flowVelocity: [12, 10, 12],
+    gravity: -20,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 20,
+    emissionRate: 0,
+    lifetime: 2.0,
+  };
+  state.collision = { ...state.collision, collideWith: 'none', stopOnCollision: false };
+
+  for (let i = 0; i < 20; i++) {
+    engine.step(0.04, state, true, 'once');
+  }
+  assert.ok(engine.particles.length > 0);
+  // Half diagonal of 1x1x1 cube is sqrt(0.75) ~= 0.866; allow tiny slack
+  for (const p of engine.particles) {
+    const dx = p.x - state.origin[0];
+    const dy = p.y - state.origin[1];
+    const dz = p.z - state.origin[2];
+    const dist = Math.hypot(dx, dy, dz);
+    assert.ok(dist <= 0.92, `Particle escaped rotated cage bounding box (dist=${dist})`);
+  }
+});
+
+test('flowType switches direction between root_to_tail and tail_to_root', () => {
+  const runFlow = (flowType: 'root_to_tail' | 'tail_to_root') => {
+    const engine = new SandstormSimulationEngine();
+    engine.reset(42);
+    const state = createInitialSandstormState();
+    state.events = createEmptySandstormEvents();
+    state.origin = [0, 2, 0];
+    state.emitter = {
+      ...state.emitter,
+      shape: 'cylinder',
+      dimensions: [1.0, 2.0, 1.0],
+      flowType,
+      flowVelocity: [0, 4, 0],
+      radialVelocity: 0,
+      spread: 0,
+      swirl: 0,
+      turbulence: 0,
+      gravity: 0,
+      emissionRate: 100,
+      burstEnabled: false,
+      burstCount: 0,
+    };
+    engine.step(0.05, state, true, 'loop');
+    const avgVy =
+      engine.particles.reduce((sum, p) => sum + p.vy, 0) / Math.max(1, engine.particles.length);
+    return avgVy;
+  };
+
+  assert.ok(runFlow('root_to_tail') > 0, 'root_to_tail should move upward (+Y)');
+  assert.ok(runFlow('tail_to_root') < 0, 'tail_to_root should move downward (-Y)');
+});
+
+test('collideWith none prevents collisions even below ground level', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(10);
+  const state = createInitialSandstormState();
+  state.events = createEmptySandstormEvents();
+  state.origin = [0, 0.4, 0];
+  state.emitter = {
+    ...state.emitter,
+    gravity: -25,
+    flowVelocity: [0, -8, 0],
+    emissionRate: 0,
+    burstEnabled: true,
+    burstCount: 10,
+    burstLoop: 1,
+    lifetime: 2.0,
+  };
+  state.collision = {
+    ...state.collision,
+    collideWith: 'none',
+    stopOnCollision: false,
+    collideWithBlocks: false,
+    collideWithEntities: false,
+    hitboxBehavior: 'splat_pool',
+  };
+
+  const sceneColliders = {
+    blocks: DEFAULT_BLOCK_COLLIDERS,
+    entities: DEFAULT_ENTITY_COLLIDERS,
+    showBlocks: true,
+    showEntities: true,
+  };
+  let collisionEvents = 0;
+  for (let i = 0; i < 15; i++) {
+    engine.step(
+      0.04,
+      state,
+      true,
+      'once',
+      {
+        onTrigger: (kind) => {
+          if (kind === 'atCollision') collisionEvents++;
+        },
+      },
+      sceneColliders
+    );
+  }
+
+  assert.equal(collisionEvents, 0, 'No collisions should fire when collideWith is none');
+  assert.ok(
+    engine.particles.some((p) => p.y < 0),
+    'Particles must pass freely below y=0 when collideWith is none'
+  );
+  assert.ok(
+    engine.particles.every((p) => !p.pooled && p.bounces === 0),
+    'Particles must not pool or bounce when collideWith is none'
+  );
+});
+
+test('SandstormSimulationEngine fires Nuke Star Chain and re-arms events across loop cycles', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(777);
+  const state = createInitialSandstormState();
+  const fired: Array<{ kind: string; name: string }> = [];
+
+  for (let i = 0; i < 80; i++) {
+    engine.step(0.04, state, true, 'once', {
+      onTrigger: (kind, node) => {
+        fired.push({ kind, name: node.name });
+      },
+    });
+  }
+
+  const firedNames = fired.map((f) => f.name);
+  for (const name of [
+    'Nuke_Star_Sparkle',
+    'Nuke_Star_Sphere_2',
+    'Nuke_Star_Sphere_3',
+    'Nuke_Star_Sparkle_2',
+    'Nuke_Star_Lighting',
+    'Nuke_Star_Column',
+    'Nuke_Star_Sparkle_3',
+    'Nuke_Star_Rings',
+  ]) {
+    assert.ok(firedNames.includes(name), `Missing cascade firing: ${name}`);
+  }
+
+  // Loop mode must re-fire atSpawn and atDeath across multiple lifetime cycles
+  const loopEngine = new SandstormSimulationEngine();
+  loopEngine.reset(555);
+  const loopState = createInitialSandstormState();
+  loopState.emitter = { ...loopState.emitter, lifetime: 0.6, burstEnabled: true, burstCount: 8, burstLoop: 1, emissionRate: 15 };
+  loopState.events = {
+    atSpawn: [
+      {
+        id: 'sp',
+        name: 'Loop_Spawn',
+        action: 'spawnParticle',
+        preset: 'Sparkle',
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 4,
+      },
+    ],
+    atLifetime: [],
+    atCollision: [],
+    atDeath: [
+      {
+        id: 'dt',
+        name: 'Loop_Death',
+        action: 'spawnParticle',
+        preset: 'Dust',
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 4,
+      },
+    ],
+    advanced: { expireOnContact: false, triggerOnBounceCount: 0 },
+  };
+  let spawnCount = 0;
+  let deathCount = 0;
+  for (let i = 0; i < 65; i++) {
+    loopEngine.step(0.04, loopState, true, 'loop', {
+      onTrigger: (kind) => {
+        if (kind === 'atSpawn') spawnCount++;
+        if (kind === 'atDeath') deathCount++;
+      },
+    });
+  }
+  assert.ok(spawnCount >= 2, `Loop mode should fire atSpawn multiple times (got ${spawnCount})`);
+  assert.ok(deathCount >= 2, `Loop mode should fire atDeath multiple times (got ${deathCount})`);
+});
+
+test('expireOnContact and triggerOnBounceCount control collision events accurately', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(12);
+  const state = createInitialSandstormState();
+  state.origin = [0, 0.35, 0];
+  state.emitter = {
+    ...state.emitter,
+    gravity: -35,
+    flowVelocity: [0, -5, 0],
+    emissionRate: 0,
+    burstEnabled: true,
+    burstCount: 8,
+    burstLoop: 1,
+    lifetime: 2.0,
+  };
+  state.collision = {
+    ...state.collision,
+    collideWith: 'both',
+    collideWithBlocks: true,
+    collideWithEntities: true,
+    stopOnCollision: true,
+    hitboxBehavior: 'bounce',
+    bounceFactor: 0.7,
+  };
+  state.events = {
+    atSpawn: [],
+    atLifetime: [],
+    atCollision: [
+      {
+        id: 'col',
+        name: 'Impact_Sfx',
+        action: 'playSfx',
+        preset: 'Splat',
+        sfxPreset: 'pop',
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 1,
+      },
+    ],
+    atDeath: [],
+    advanced: { expireOnContact: true, triggerOnBounceCount: 0 },
+  };
+  const sceneColliders = {
+    blocks: DEFAULT_BLOCK_COLLIDERS,
+    entities: DEFAULT_ENTITY_COLLIDERS,
+    showBlocks: true,
+    showEntities: false,
+  };
+  let colFired = 0;
+  for (let i = 0; i < 12; i++) {
+    engine.step(
+      0.03,
+      state,
+      true,
+      'once',
+      {
+        onTrigger: (kind) => {
+          if (kind === 'atCollision') colFired++;
+        },
+      },
+      sceneColliders
+    );
+  }
+  assert.ok(colFired > 0, 'atCollision should fire before expireOnContact kills the leader');
+  assert.equal(engine.particles.length, 0, 'expireOnContact must kill particles after contact');
+});
+
+test('dual export round-trips v1.1 Mod JSON, migrates legacy v1.0 events, and emits Snowstorm 1.10.0', () => {
+  let state = createInitialSandstormState();
+  state = renameSandstormIdentifier(state, 'custom_nuke');
+  state.particleMesh = 'sprite';
+  state.emitter.shape = 'hexagram';
+  state.emitter.flowType = 'tail_to_root';
+  state.emitter.boundToCage = true;
+  state.emitter.disableParticleRotation = false;
+  assert.equal(state.identifier, 'sandstorm:custom_nuke');
+  assert.equal(clampSandstormNumber(2000, 10, 1200, false), 1200);
+  assert.equal(clampSandstormNumber(2000, 10, 1200, true), 2000);
+  assert.equal(clampSandstormNumber(25000, 10, 1200, true), 10000);
+
+  const modJson = generateSandstormModJson(state);
+  assert.equal(modJson.format_version, '1.1.0');
+  assert.equal(modJson.type, 'blockstorm:sandstorm_particle');
+  assert.ok(modJson.texture, 'Sprite mesh export should include texture settings');
+  const parsed = parseSandstormModJson(JSON.stringify(modJson));
+  assert.equal(parsed.identifier, state.identifier);
+  assert.equal(parsed.particleMesh, 'sprite');
+  assert.equal(parsed.emitter.shape, 'hexagram');
+  assert.equal(parsed.emitter.flowType, 'tail_to_root');
+  assert.equal(parsed.emitter.boundToCage, true);
+  assert.equal(countSandstormTreeNodes(parsed.events), 8);
+
+  // Legacy migration test
+  const legacy = {
+    format_version: '1.0.0',
+    type: 'blockstorm:sandstorm_particle',
+    identifier: 'sandstorm:legacy_fx',
+    preset: 'Sparkle',
+    events: {
+      atSpawn: [],
+      atLifetimeSpawn: [
+        { id: 'l1', name: 'Old_Spawn', preset: 'Dust', enabled: true, delaySec: 0.4, offsetPos: [0, 0, 0], inheritedVelocity: 0, scaleMultiplier: 1, particleCount: 5 },
+      ],
+      atLifetimeEvolve: [
+        { id: 'l2', name: 'Old_Evolve', preset: 'Explosion', enabled: true, delaySec: 0.8, offsetPos: [0, 0, 0], inheritedVelocity: 0, scaleMultiplier: 1, particleCount: 8 },
+      ],
+    },
+  };
+  const migrated = parseSandstormModJson(JSON.stringify(legacy));
+  assert.equal(migrated.events.atLifetime.length, 2, 'Legacy lifetime nodes must migrate to atLifetime');
+
+  const snow = generateSandstormSnowstormJson(state);
+  assert.equal(snow.format_version, '1.10.0');
+  assert.equal(snow.particle_effect.description.identifier, 'sandstorm:custom_nuke');
+  const billboard = snow.particle_effect.components['minecraft:particle_appearance_billboard'] as { size: unknown[] };
+  assert.ok(typeof billboard.size[0] === 'string' && billboard.size[0].includes('math.lerp('));
+  const rotCurve = snow.particle_effect.components['minecraft:particle_custom_rotation_curve'];
+  assert.ok(typeof rotCurve === 'string' && rotCurve.includes('math.lerp('));
+  assert.ok(snow.particle_effect.events, 'Snowstorm export should include root trigger events');
+});
+
+test('disableParticleRotation defaults true and locks spin to 0 degrees', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(101);
+  const state = createInitialSandstormState();
+  state.events = createEmptySandstormEvents();
+  assert.equal(state.emitter.disableParticleRotation, true);
+
+  state.emitter = {
+    ...state.emitter,
+    initialRotation: 45,
+    endRotation: 270,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 10,
+    emissionRate: 0,
+    lifetime: 1.5,
+  };
+  for (let i = 0; i < 10; i++) {
+    engine.step(0.05, state, true, 'once');
+  }
+  assert.ok(engine.particles.length > 0);
+  assert.ok(
+    engine.particles.every((p) => p.rotation === 0),
+    'All particles must stay at 0 deg when disableParticleRotation is true'
+  );
+
+  // When unlocked (false), rotation interpolates toward endRotation
+  const freeEngine = new SandstormSimulationEngine();
+  freeEngine.reset(101);
+  const freeState = createInitialSandstormState();
+  freeState.events = createEmptySandstormEvents();
+  freeState.emitter = {
+    ...freeState.emitter,
+    disableParticleRotation: false,
+    initialRotation: 0,
+    endRotation: 180,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 10,
+    emissionRate: 0,
+    lifetime: 1.0,
+  };
+  for (let i = 0; i < 10; i++) {
+    freeEngine.step(0.05, freeState, true, 'once');
+  }
+  assert.ok(
+    freeEngine.particles.every((p) => p.rotation > 0),
+    'Rotation should progress when disableParticleRotation is false'
+  );
+});
+
+test('disableAllMotion keeps particle positions static and zeroes velocities', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(202);
+  const state = createInitialSandstormState();
+  state.events = createEmptySandstormEvents();
+  state.emitter = {
+    ...state.emitter,
+    disableAllMotion: true,
+    flowVelocity: [10, 10, 10],
+    radialVelocity: 8,
+    spread: 5,
+    gravity: -20,
+    swirl: 10,
+    turbulence: 4,
+    jitter: 3,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 12,
+    emissionRate: 0,
+    lifetime: 2.0,
+  };
+  engine.step(0.04, state, true, 'once');
+  const startPositions = engine.particles.map((p) => [p.x, p.y, p.z]);
+  for (let i = 0; i < 15; i++) {
+    engine.step(0.04, state, true, 'once');
+  }
+  assert.equal(engine.particles.length, startPositions.length);
+  for (let i = 0; i < engine.particles.length; i++) {
+    const p = engine.particles[i];
+    assert.equal(p.vx, 0);
+    assert.equal(p.vy, 0);
+    assert.equal(p.vz, 0);
+    assert.equal(p.x, startPositions[i][0]);
+    assert.equal(p.y, startPositions[i][1]);
+    assert.equal(p.z, startPositions[i][2]);
+  }
+});
+
+test('Hurricane Breath preset matches Root To Tail Spiral Y=3 Cage Rot X=90', () => {
+  const base = createInitialSandstormState();
+  const hurricane = applySandstormPreset(base, 'Hurricane Breath');
+  assert.equal(hurricane.emitter.shape, 'spiral');
+  assert.equal(hurricane.emitter.flowType, 'root_to_tail');
+  assert.equal(hurricane.emitter.dimensions[1], 3.0);
+  assert.equal(hurricane.emitter.cageRotation[0], 90);
+});
+
+test('root_to_tail spawns bottom-to-top and tail_to_root spawns top-to-bottom', () => {
+  const sampleFirstY = (flowType: 'root_to_tail' | 'tail_to_root') => {
+    const engine = new SandstormSimulationEngine();
+    engine.reset(7);
+    const state = createInitialSandstormState();
+    state.events = createEmptySandstormEvents();
+    state.origin = [0, 2, 0];
+    state.emitter = {
+      ...state.emitter,
+      shape: 'cylinder',
+      dimensions: [1.0, 2.0, 1.0],
+      flowType,
+      disableAllMotion: true,
+      emissionRate: 100,
+      burstEnabled: false,
+      burstCount: 0,
+      lifetime: 2.0,
+    };
+    engine.step(0.02, state, true, 'loop');
+    return engine.particles[0].y;
+  };
+  const r2tFirst = sampleFirstY('root_to_tail');
+  const t2rFirst = sampleFirstY('tail_to_root');
+  assert.ok(r2tFirst < stateOriginMid(), `root_to_tail should start at bottom (got ${r2tFirst})`);
+  assert.ok(t2rFirst > stateOriginMid(), `tail_to_root should start at top (got ${t2rFirst})`);
+  function stateOriginMid() {
+    return 2.0;
+  }
+});
+
+test('truncateEnabled splits flows into alternating active and empty segments', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(88);
+  const state = createInitialSandstormState();
+  state.events = createEmptySandstormEvents();
+  state.origin = [0, 2, 0];
+  state.emitter = {
+    ...state.emitter,
+    shape: 'cylinder',
+    dimensions: [0.5, 4.0, 0.5],
+    flowType: 'root_to_tail',
+    disableAllMotion: true,
+    truncateEnabled: true,
+    truncateSegments: 4,
+    emissionRate: 200,
+    burstEnabled: false,
+    burstCount: 0,
+    particleAmount: 200,
+    lifetime: 4.0,
+  };
+  for (let i = 0; i < 40; i++) {
+    engine.step(0.05, state, true, 'loop');
+  }
+  assert.ok(engine.particles.length > 20);
+  // Check that there are gaps (at least one vertical band inside [0, 4] has zero particles)
+  const bands = [0, 0, 0, 0];
+  for (const p of engine.particles) {
+    const t = Math.max(0, Math.min(0.999, p.y / 4.0));
+    bands[Math.floor(t * 4)]++;
+  }
+  assert.ok(
+    bands.some((c) => c === 0),
+    `Expected alternating empty band in truncated flow (bands=${JSON.stringify(bands)})`
+  );
+});
+
+test('customMesh segmented cylinder honors direction lock and radius', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(303);
+  const state = createInitialSandstormState();
+  state.events = createEmptySandstormEvents();
+  state.origin = [0, 1.5, 0];
+  state.emitter = {
+    ...state.emitter,
+    shape: 'mesh',
+    disableAllMotion: true,
+    cageRotation: [0, 0, 0],
+    customMesh: {
+      direction: 'front',
+      radius: 0.25,
+      segments: [{ start: [0, 0, 0], end: [0, 0, 3.0], radius: 0.25 }],
+    },
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 30,
+    emissionRate: 0,
+    lifetime: 2.0,
+  };
+  engine.step(0.04, state, true, 'once');
+  assert.ok(engine.particles.length > 0);
+  for (const p of engine.particles) {
+    assert.ok(p.z >= -0.3 && p.z <= 3.3, `Particle z out of front cylinder bounds: ${p.z}`);
+    const radialDist = Math.hypot(p.x - state.origin[0], p.y - state.origin[1]);
+    assert.ok(radialDist <= 0.3, `Particle outside cylinder radius: ${radialDist}`);
+  }
+});
+
+test('rainbowSprites varies sprite colors and round-trips new fields through export/import', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(404);
+  const state = createInitialSandstormState();
+  state.events = createEmptySandstormEvents();
+  state.particleMesh = 'sprite';
+  state.fluid = { ...state.fluid, rainbowSprites: true };
+  state.emitter = {
+    ...state.emitter,
+    shape: 'mesh',
+    disableAllMotion: false,
+    disableParticleRotation: false,
+    truncateEnabled: true,
+    truncateSegments: 6,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 24,
+    emissionRate: 0,
+    lifetime: 2.0,
+  };
+  engine.step(0.04, state, true, 'once');
+  const uniqueColors = new Set(engine.particles.map((p) => p.color));
+  assert.ok(uniqueColors.size >= 4, `Expected varied rainbow sprite colors, got ${uniqueColors.size}`);
+
+  const modJson = generateSandstormModJson(state);
+  const parsed = parseSandstormModJson(JSON.stringify(modJson));
+  assert.equal(parsed.emitter.disableParticleRotation, false);
+  assert.equal(parsed.emitter.truncateEnabled, true);
+  assert.equal(parsed.emitter.truncateSegments, 6);
+  assert.equal(parsed.fluid.rainbowSprites, true);
+  assert.ok(parsed.emitter.customMesh && parsed.emitter.customMesh.segments.length >= 1);
+
+  const snow = generateSandstormSnowstormJson({
+    ...state,
+    emitter: { ...state.emitter, disableAllMotion: true, disableParticleRotation: true },
+  });
+  assert.equal(snow.particle_effect.components['minecraft:particle_custom_rotation_curve'], undefined);
+  assert.equal(snow.particle_effect.components['minecraft:particle_motion_dynamic'], undefined);
+});
+

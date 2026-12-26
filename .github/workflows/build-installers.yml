@@ -41,7 +41,7 @@ jobs:
         run: npm run lint
 
       - name: Run unit tests
-        run: npx --yes tsx --test src/engine/particleEngine.test.ts src/engine/vfxEngine.test.ts src/utils/mobileLayout.test.ts src/utils/viewportVisibility.test.ts
+        run: npx --yes tsx --test src/engine/particleEngine.test.ts src/engine/vfxEngine.test.ts src/engine/sandstormEngine.test.ts src/utils/mobileLayout.test.ts src/utils/viewportVisibility.test.ts
 
       - name: Build production web bundle
         run: npm run build
@@ -92,6 +92,17 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder ${{ matrix.platform_flag }} --config electron-builder.yml --publish never
+
+      - name: Archive Windows portable folder
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          if (Test-Path "release/win-unpacked") {
+            Compress-Archive -Path "release/win-unpacked/*" -DestinationPath "release/Blockstorm-Studio-win-x64-portable-folder.zip" -Force
+          } else {
+            Write-Error "Expected portable folder release/win-unpacked not found."
+            exit 1
+          }
 
       - name: Upload desktop installers
         uses: actions/upload-artifact@v4
