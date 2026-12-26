@@ -26,6 +26,7 @@ import {
 import {
   createDefaultCustomMesh,
   getCustomMeshDirectionVector,
+  getSegmentDimensions,
 } from '../engine/sandstormPresets';
 
 const MAX_SANDSTORM_INSTANCES = 1200;
@@ -241,21 +242,32 @@ export class SandstormViewportController {
     opacity: 0.72,
   });
 
-  // Custom Mesh Segmented Cylinder (blue root sphere + red tail handle + X-view guides)
+  // Custom Mesh Segmented Cylinder (blue root sphere + individually pinned red segment spheres + per-segment bounding boxes)
   private readonly customMeshGroup = new THREE.Group();
   private readonly customMeshSegGroup = new THREE.Group();
+  private readonly customMeshHandleGroup = new THREE.Group();
   private readonly customMeshGuideGroup = new THREE.Group();
   private readonly cmCylMat = new THREE.MeshStandardMaterial({
     color: 0x675b91,
     roughness: 0.55,
     metalness: 0.2,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.72,
   });
   private readonly cmWireMat = new THREE.LineBasicMaterial({
     color: 0xa78bfa,
     transparent: true,
     opacity: 0.55,
+  });
+  private readonly cmBoxMat = new THREE.LineBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.35,
+  });
+  private readonly cmBoxActiveMat = new THREE.LineBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.9,
   });
   private readonly cmRootGeo = new THREE.SphereGeometry(0.18, 16, 12);
   private readonly cmRootMat = new THREE.MeshStandardMaterial({
@@ -269,11 +281,11 @@ export class SandstormViewportController {
     depthTest: false,
     depthWrite: false,
   });
-  private readonly cmTailGeo = new THREE.SphereGeometry(0.2, 16, 12);
+  private readonly cmTailGeo = new THREE.SphereGeometry(0.17, 14, 10);
   private readonly cmTailMat = new THREE.MeshStandardMaterial({
     color: 0xf43f5e,
     emissive: 0xe11d48,
-    emissiveIntensity: 1.0,
+    emissiveIntensity: 0.95,
     roughness: 0.25,
     metalness: 0.15,
     transparent: true,
@@ -281,8 +293,20 @@ export class SandstormViewportController {
     depthTest: false,
     depthWrite: false,
   });
+  private readonly cmTailActiveMat = new THREE.MeshStandardMaterial({
+    color: 0xfb7185,
+    emissive: 0xf43f5e,
+    emissiveIntensity: 1.3,
+    roughness: 0.2,
+    metalness: 0.2,
+    transparent: true,
+    opacity: 1.0,
+    depthTest: false,
+    depthWrite: false,
+  });
   private readonly cmRootHandle: THREE.Mesh;
   private readonly cmTailHandle: THREE.Mesh;
+  private cmSegmentHandles: THREE.Mesh[] = [];
   private lastCustomMeshSig = '';
 
   private readonly texLoader = new THREE.TextureLoader();
@@ -305,12 +329,13 @@ export class SandstormViewportController {
     this.cmTailHandle = new THREE.Mesh(this.cmTailGeo, this.cmTailMat);
     this.cmRootHandle.name = 'sandstorm_custom_mesh_root';
     this.cmTailHandle.name = 'sandstorm_custom_mesh_tail';
-    this.cmRootHandle.renderOrder = 20;
+    this.cmRootHandle.renderOrder = 22;
     this.cmTailHandle.renderOrder = 20;
+    this.cmTailHandle.visible = false;
     this.customMeshGroup.add(this.customMeshGuideGroup);
     this.customMeshGroup.add(this.customMeshSegGroup);
+    this.customMeshGroup.add(this.customMeshHandleGroup);
     this.customMeshGroup.add(this.cmRootHandle);
-    this.customMeshGroup.add(this.cmTailHandle);
     this.customMeshGroup.visible = false;
     this.wireframeGroup.add(this.customMeshGroup);
 
@@ -576,7 +601,14 @@ export class SandstormViewportController {
 
   getCustomMeshTailHandle(): THREE.Mesh | null {
     if (!this.wireframeGroup.visible || !this.customMeshGroup.visible) return null;
-    return this.cmTailHandle;
+    return this.cmSegmentHandles.length > 0
+      ? this.cmSegmentHandles[this.cmSegmentHandles.length - 1]
+      : null;
+  }
+
+  getCustomMeshSegmentHandles(): THREE.Mesh[] {
+    if (!this.wireframeGroup.visible || !this.customMeshGroup.visible) return [];
+    return this.cmSegmentHandles;
   }
 
   private clearGroupMeshes(group: THREE.Group) {
@@ -584,8 +616,15 @@ export class SandstormViewportController {
       const child = group.children[0];
       group.remove(child);
       if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
-        child.geometry.dispose();
-        if (child instanceof THREE.LineSegments && child.material !== this.cmWireMat) {
+        if (child.geometry !== this.cmTailGeo && child.geometry !== this.cmRootGeo) {
+          child.geometry.dispose();
+        }
+        if (
+          child instanceof THREE.LineSegments &&
+          child.material !== this.cmWireMat &&
+          child.material !== this.cmBoxMat &&
+          child.material !== this.cmBoxActiveMat
+        ) {
           (child.material as THREE.Material).dispose();
         }
       }
@@ -594,20 +633,26 @@ export class SandstormViewportController {
 
   private syncCustomMesh(state: SandstormProjectState) {
     const cm = state.emitter.customMesh ?? createDefaultCustomMesh('right', 0.28);
-    const sig = `${cm.direction}|${cm.radius.toFixed(3)}|${cm.segments
-      .map(
-        (s) =>
-          `${s.start[0].toFixed(2)},${s.start[1].toFixed(2)},${s.start[2].toFixed(2)}-${s.end[0].toFixed(2)},${s.end[1].toFixed(2)},${s.end[2].toFixed(2)}:${s.radius.toFixed(2)}`
-      )
+    const activeIdx = Math.max(
+      0,
+      Math.min(cm.segments.length - 1, cm.activeSegmentIndex ?? cm.segments.length - 1)
+    );
+    const sig = `${cm.direction}|${Boolean(cm.directionLocked)}|${activeIdx}|${cm.radius.toFixed(3)}|${cm.segments
+      .map((s) => {
+        const d = getSegmentDimensions(s, cm.radius);
+        return `${s.start[0].toFixed(2)},${s.start[1].toFixed(2)},${s.start[2].toFixed(2)}-${s.end[0].toFixed(2)},${s.end[1].toFixed(2)},${s.end[2].toFixed(2)}:${s.radius.toFixed(2)}:${d[0].toFixed(2)}x${d[1].toFixed(2)}x${d[2].toFixed(2)}`;
+      })
       .join(';')}`;
 
     if (sig === this.lastCustomMeshSig) return;
     this.lastCustomMeshSig = sig;
 
     this.clearGroupMeshes(this.customMeshSegGroup);
+    this.clearGroupMeshes(this.customMeshHandleGroup);
     this.clearGroupMeshes(this.customMeshGuideGroup);
+    this.cmSegmentHandles = [];
 
-    // X-view quadrant direction guide lines (RIGHT=+X green, LEFT=-X red, FRONT=+Z cyan, BACK=-Z yellow)
+    // Subtle 4-axis spatial reference lines (green +X, red -X, cyan +Z, yellow -Z)
     const guides: { dir: 'right' | 'left' | 'front' | 'back'; color: number }[] = [
       { dir: 'right', color: 0x22c55e },
       { dir: 'left', color: 0xef4444 },
@@ -616,8 +661,8 @@ export class SandstormViewportController {
     ];
     for (const g of guides) {
       const [dx, dy, dz] = getCustomMeshDirectionVector(g.dir);
-      const isActive = cm.direction === g.dir;
-      const len = isActive ? 4.2 : 2.6;
+      const isActive = Boolean(cm.directionLocked) && cm.direction === g.dir;
+      const len = isActive ? 4.2 : 2.2;
       const geo = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(0, 0, 0),
         new THREE.Vector3(dx * len, dy * len, dz * len),
@@ -625,12 +670,12 @@ export class SandstormViewportController {
       const mat = new THREE.LineBasicMaterial({
         color: g.color,
         transparent: true,
-        opacity: isActive ? 0.92 : 0.35,
+        opacity: isActive ? 0.9 : 0.28,
       });
       this.customMeshGuideGroup.add(new THREE.LineSegments(geo, mat));
     }
 
-    // Build smooth capsule-like segmented cylinders + rounded end caps
+    // Build smooth capsule-like segmented cylinders + per-segment bounding boxes + pinned red sphere handles
     const up = new THREE.Vector3(0, 1, 0);
     const segStart = new THREE.Vector3();
     const segEnd = new THREE.Vector3();
@@ -639,46 +684,84 @@ export class SandstormViewportController {
 
     for (let i = 0; i < cm.segments.length; i++) {
       const seg = cm.segments[i];
-      const rad = Math.max(0.06, seg.radius || cm.radius);
+      const segDims = getSegmentDimensions(seg, cm.radius);
+      const radW = Math.max(0.06, segDims[0] * 0.5);
+      const radD = Math.max(0.06, segDims[2] * 0.5);
+      const rad = Math.max(radW, radD);
       segStart.set(seg.start[0], seg.start[1], seg.start[2]);
       segEnd.set(seg.end[0], seg.end[1], seg.end[2]);
       segDir.subVectors(segEnd, segStart);
       const len = Math.max(0.05, segDir.length());
       mid.addVectors(segStart, segEnd).multiplyScalar(0.5);
 
-      const cylGeo = new THREE.CylinderGeometry(rad, rad, len, 20, 1, false);
+      const cylGeo = new THREE.CylinderGeometry(rad, rad, len, 18, 1, false);
       const cylMesh = new THREE.Mesh(cylGeo, this.cmCylMat);
       cylMesh.position.copy(mid);
       segDir.normalize();
       cylMesh.quaternion.setFromUnitVectors(up, segDir);
+      // Scale X/Z cross-section to honor individual segment width/depth
+      cylMesh.scale.set(radW / rad, 1, radD / rad);
       this.customMeshSegGroup.add(cylMesh);
 
-      const capGeo = new THREE.SphereGeometry(rad, 16, 12);
+      const capGeo = new THREE.SphereGeometry(rad, 14, 10);
       const capA = new THREE.Mesh(capGeo, this.cmCylMat);
       capA.position.copy(segStart);
+      capA.scale.set(radW / rad, 1, radD / rad);
       this.customMeshSegGroup.add(capA);
 
       if (i === cm.segments.length - 1) {
-        const capBGeo = new THREE.SphereGeometry(rad, 16, 12);
+        const capBGeo = new THREE.SphereGeometry(rad, 14, 10);
         const capB = new THREE.Mesh(capBGeo, this.cmCylMat);
         capB.position.copy(segEnd);
+        capB.scale.set(radW / rad, 1, radD / rad);
         this.customMeshSegGroup.add(capB);
       }
 
-      // Subtle wireframe ring seam at the joint for segment readability
+      // Per-segment Bounding Box wireframe reflecting [width, height, depth]
+      const isSelected = i === activeIdx;
+      const tmpBox = new THREE.BoxGeometry(
+        Math.max(0.1, segDims[0]),
+        Math.max(0.1, len),
+        Math.max(0.1, segDims[2])
+      );
+      const boxEdges = new THREE.EdgesGeometry(tmpBox);
+      tmpBox.dispose();
+      const boxLines = new THREE.LineSegments(
+        boxEdges,
+        isSelected ? this.cmBoxActiveMat : this.cmBoxMat
+      );
+      boxLines.position.copy(mid);
+      boxLines.quaternion.copy(cylMesh.quaternion);
+      this.customMeshSegGroup.add(boxLines);
+
+      // Joint collar wireframe ring
       const tmpRingCyl = new THREE.CylinderGeometry(rad * 1.01, rad * 1.01, 0.01, 16);
       const ringGeo = new THREE.EdgesGeometry(tmpRingCyl);
       tmpRingCyl.dispose();
       const ringLines = new THREE.LineSegments(ringGeo, this.cmWireMat);
       ringLines.position.copy(segEnd);
       ringLines.quaternion.copy(cylMesh.quaternion);
+      ringLines.scale.set(radW / rad, 1, radD / rad);
       this.customMeshSegGroup.add(ringLines);
+
+      // Individual pinned red sphere handle at each segment's end point
+      const isTip = i === cm.segments.length - 1;
+      const handle = new THREE.Mesh(
+        this.cmTailGeo,
+        isSelected || isTip ? this.cmTailActiveMat : this.cmTailMat
+      );
+      handle.name = `sandstorm_custom_mesh_handle_${i}`;
+      handle.position.copy(segEnd);
+      const hs = isSelected ? 1.15 : isTip ? 1.08 : 0.78;
+      handle.scale.set(hs, hs, hs);
+      handle.renderOrder = isSelected ? 24 : 21;
+      handle.userData = { segmentIndex: i };
+      this.customMeshHandleGroup.add(handle);
+      this.cmSegmentHandles.push(handle);
     }
 
     const first = cm.segments[0];
-    const last = cm.segments[cm.segments.length - 1];
     this.cmRootHandle.position.set(first.start[0], first.start[1], first.start[2]);
-    this.cmTailHandle.position.set(last.end[0], last.end[1], last.end[2]);
   }
 
   private syncWireframe(state: SandstormProjectState, visible: boolean) {
@@ -936,13 +1019,18 @@ export class SandstormViewportController {
       this.wireframeLines.geometry.dispose();
     }
     this.clearGroupMeshes(this.customMeshSegGroup);
+    this.clearGroupMeshes(this.customMeshHandleGroup);
     this.clearGroupMeshes(this.customMeshGuideGroup);
+    this.cmSegmentHandles = [];
     this.cmCylMat.dispose();
     this.cmWireMat.dispose();
+    this.cmBoxMat.dispose();
+    this.cmBoxActiveMat.dispose();
     this.cmRootGeo.dispose();
     this.cmRootMat.dispose();
     this.cmTailGeo.dispose();
     this.cmTailMat.dispose();
+    this.cmTailActiveMat.dispose();
     this.wireframeMat.dispose();
     this.quadGeo.dispose();
     this.fsQuadGeo.dispose();

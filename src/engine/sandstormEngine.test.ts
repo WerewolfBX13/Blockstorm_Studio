@@ -15,10 +15,13 @@ import {
   clampSandstormNumber,
   collectSandstormTreeNodeNames,
   countSandstormTreeNodes,
+  createDefaultCustomMesh,
   createEmptySandstormEvents,
   createInitialSandstormState,
   createNukeStarChainEvents,
+  getSegmentDimensions,
   renameSandstormIdentifier,
+  updateCustomMeshHandleFree3D,
 } from './sandstormPresets';
 import { SandstormSimulationEngine } from './sandstormKinematics';
 import {
@@ -690,4 +693,87 @@ test('rainbowSprites varies sprite colors and round-trips new fields through exp
   assert.equal(snow.particle_effect.components['minecraft:particle_custom_rotation_curve'], undefined);
   assert.equal(snow.particle_effect.components['minecraft:particle_motion_dynamic'], undefined);
 });
+
+test('updateCustomMeshHandleFree3D auto-segments every 0.5 blocks and pins individual joints', () => {
+  const cm = createDefaultCustomMesh('right', 0.25);
+  assert.equal(cm.directionLocked, false);
+  assert.equal(cm.segments.length, 2);
+
+  // Pull tail diagonally upward in 3D by ~1.6 blocks from seg[1].start=[0.5,0,0]
+  const tipStart = cm.segments[1].start;
+  const target: [number, number, number] = [tipStart[0] + 1.2, 0.9, 0.55];
+  const pulled = updateCustomMeshHandleFree3D(cm, 1, target);
+  assert.ok(pulled.segments.length >= 4, `Expected auto-created 0.5m segments, got ${pulled.segments.length}`);
+  assert.ok(pulled.segments.every((s) => s.pinned === true));
+  // Verify intermediate segment length is ~0.5
+  const seg1 = pulled.segments[1];
+  const seg1Len = Math.hypot(
+    seg1.end[0] - seg1.start[0],
+    seg1.end[1] - seg1.start[1],
+    seg1.end[2] - seg1.start[2]
+  );
+  assert.ok(Math.abs(seg1Len - 0.5) < 0.02, `Expected 0.5m auto-segment step, got ${seg1Len}`);
+
+  // Dragging an intermediate pinned joint keeps the next segment's start glued to it
+  const movedJoint = updateCustomMeshHandleFree3D(pulled, 1, [0.4, 0.35, -0.25]);
+  assert.deepEqual(movedJoint.segments[1].end, [0.4, 0.35, -0.25]);
+  assert.deepEqual(movedJoint.segments[2].start, [0.4, 0.35, -0.25]);
+});
+
+test('per-segment Bounding Dimensions and chained trigger metadata round-trip cleanly', () => {
+  const state = createInitialSandstormState();
+  state.emitter.shape = 'mesh';
+  const cm = createDefaultCustomMesh('right', 0.28);
+  cm.segments[0] = { ...cm.segments[0], dimensions: [0.4, 0.6, 0.8], pinned: true };
+  cm.segments[1] = { ...cm.segments[1], dimensions: [1.2, 0.5, 0.3], pinned: true };
+  state.emitter.customMesh = cm;
+  state.events = {
+    ...createEmptySandstormEvents(),
+    atSpawn: [
+      {
+        id: 'ss-slot-atSpawn-vfx',
+        name: 'Spawn_VFX',
+        action: 'spawnParticle',
+        preset: 'Sparkle',
+        sourceType: 'vfx',
+        importedIdentifier: 'blockstorm:firebreath_test',
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 12,
+      },
+    ],
+  };
+
+  const exported = generateSandstormModJson(state);
+  const imported = parseSandstormModJson(JSON.stringify(exported));
+  const seg0Dims = getSegmentDimensions(imported.emitter.customMesh!.segments[0], 0.28);
+  const seg1Dims = getSegmentDimensions(imported.emitter.customMesh!.segments[1], 0.28);
+  assert.deepEqual(seg0Dims, [0.4, 0.6, 0.8]);
+  assert.deepEqual(seg1Dims, [1.2, 0.5, 0.3]);
+  assert.equal(imported.events.atSpawn[0].sourceType, 'vfx');
+  assert.equal(imported.events.atSpawn[0].importedIdentifier, 'blockstorm:firebreath_test');
+});
+
+test('Sandstorm bursts do not spawn 3D pixel debris', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(505);
+  const state = createInitialSandstormState();
+  state.events = createEmptySandstormEvents();
+  state.collision = { ...state.collision, debrisEnabled: true, debrisCount: 40 };
+  state.emitter = {
+    ...state.emitter,
+    burstEnabled: true,
+    burstCount: 30,
+    burstLoop: 2,
+    emissionRate: 0,
+  };
+  for (let i = 0; i < 12; i++) {
+    engine.step(0.05, state, true, 'loop');
+  }
+  assert.equal(engine.debris.length, 0, 'Sandstorm should not auto-spawn debris');
+});
+
 

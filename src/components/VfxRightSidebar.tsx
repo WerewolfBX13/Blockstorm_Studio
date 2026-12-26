@@ -92,7 +92,11 @@ export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = React.memo(({
 
       <div className="px-4 py-2.5 border-b border-white/10 bg-[#121418] flex items-center justify-between shrink-0">
         <h2 className="text-xs font-semibold text-slate-100">Shader Palette & Export</h2>
-        <span className="text-[11px] font-mono text-violet-300">{state.shader.pixelMode}</span>
+        <span className="text-[11px] font-mono text-violet-300">
+          {state.shader.pixelMode === 'smooth'
+            ? 'Smooth'
+            : `Pixelate ${state.shader.pixelResolution}px`}
+        </span>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-5">

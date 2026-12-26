@@ -86,12 +86,16 @@ export interface SandstormCustomMeshSegment {
   start: [number, number, number];
   end: [number, number, number];
   radius: number;
+  dimensions?: [number, number, number]; // individual [width, height, depth] bounding box per segment
+  pinned?: boolean;
 }
 
 export interface SandstormCustomMeshConfig {
   direction: SandstormCustomMeshDirection;
   radius: number;
   segments: SandstormCustomMeshSegment[];
+  directionLocked?: boolean; // false = free 3D camera-tilt based segmenting
+  activeSegmentIndex?: number;
 }
 
 export interface SandstormEmitterConfig {
@@ -165,6 +169,10 @@ export interface SandstormTriggerNode {
   action: SandstormTriggerAction;
   preset: string;
   sfxPreset?: string; // built-in sound id when action === 'playSfx'
+  audioDataUrl?: string | null; // custom imported audio data URL
+  sourceType?: 'builtin' | 'imported' | 'particle' | 'vfx';
+  importedIdentifier?: string;
+  importedConfig?: unknown;
   enabled: boolean;
   delaySec: number; // delay / trigger time along parent lifetime
   triggerPoint?: number; // 0 - 1 normalized trigger fraction (At Lifetime)

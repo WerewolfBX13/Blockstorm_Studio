@@ -1,12 +1,6 @@
 name: Build Executables & Installers
 
 on:
-  push:
-    branches:
-      - main
-      - master
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       build_mobile:

@@ -6,7 +6,11 @@ import {
   SandstormTriggerKind,
   SandstormTriggerNode,
 } from '../types/sandstorm';
-import { findSandstormPreset, createDefaultCustomMesh } from './sandstormPresets';
+import {
+  findSandstormPreset,
+  createDefaultCustomMesh,
+  getSegmentDimensions,
+} from './sandstormPresets';
 import {
   ColliderBox,
   DEFAULT_BLOCK_COLLIDERS,
@@ -384,14 +388,18 @@ export function sampleEmitterPosition(
       const vzB = ax * uy - ay * ux;
 
       const ang = rng.next() * Math.PI * 2;
-      const rad = Math.sqrt(rng.next()) * Math.max(0.05, seg.radius || custom.radius || 0.28);
-      const rxOff = (ux * Math.cos(ang) + vxB * Math.sin(ang)) * rad;
-      const ryOff = (uy * Math.cos(ang) + vyB * Math.sin(ang)) * rad;
-      const rzOff = (uz * Math.cos(ang) + vzB * Math.sin(ang)) * rad;
+      const segDims = getSegmentDimensions(seg, custom.radius || 0.28);
+      const radW = Math.max(0.05, segDims[0] * 0.5);
+      const radD = Math.max(0.05, segDims[2] * 0.5);
+      const radialFill = Math.sqrt(rng.next());
+      const rxOff = ux * Math.cos(ang) * radW * radialFill + vxB * Math.sin(ang) * radD * radialFill;
+      const ryOff = uy * Math.cos(ang) * radW * radialFill + vyB * Math.sin(ang) * radD * radialFill;
+      const rzOff = uz * Math.cos(ang) * radW * radialFill + vzB * Math.sin(ang) * radD * radialFill;
+      const axisSpread = (segDims[1] / Math.max(0.2, segLen)) * 0.0;
 
-      ox = seg.start[0] + dx * localT + rxOff;
-      oy = seg.start[1] + dy * localT + ryOff;
-      oz = seg.start[2] + dz * localT + rzOff;
+      ox = seg.start[0] + dx * Math.max(0, Math.min(1, localT + axisSpread)) + rxOff;
+      oy = seg.start[1] + dy * Math.max(0, Math.min(1, localT + axisSpread)) + ryOff;
+      oz = seg.start[2] + dz * Math.max(0, Math.min(1, localT + axisSpread)) + rzOff;
       nx = ax;
       ny = ay;
       nz = az;
@@ -434,33 +442,6 @@ export class SandstormSimulationEngine {
     this.elapsed = 0;
     this.burstsDone = 0;
     this.leaderArmed = true;
-  }
-
-  private spawnDebrisBurst(
-    origin: [number, number, number],
-    count: number,
-    color: string,
-    speed = 4.2
-  ) {
-    const n = Math.max(1, Math.min(60, Math.round(count)));
-    for (let i = 0; i < n && this.debris.length < HARD_DEBRIS_CAP; i++) {
-      const theta = this.rng.next() * Math.PI * 2;
-      const spd = speed * (0.4 + this.rng.next() * 0.8);
-      this.debris.push({
-        x: origin[0] + this.rng.signed() * 0.25,
-        y: origin[1] + this.rng.signed() * 0.2,
-        z: origin[2] + this.rng.signed() * 0.25,
-        vx: Math.cos(theta) * spd,
-        vy: Math.abs(this.rng.next()) * spd * 0.95 + 1.4,
-        vz: Math.sin(theta) * spd,
-        rotX: this.rng.next() * Math.PI * 2,
-        rotY: this.rng.next() * Math.PI * 2,
-        scale: 0.08 + this.rng.next() * 0.14,
-        age: 0,
-        lifetime: 0.9 + this.rng.next() * 1.1,
-        color,
-      });
-    }
   }
 
   private spawnFromConfig(
@@ -803,9 +784,7 @@ export class SandstormSimulationEngine {
           state.particleMesh
         );
       }
-      if (state.collision.debrisEnabled && state.collision.debrisCount > 0) {
-        this.spawnDebrisBurst(state.origin, state.collision.debrisCount, state.fluid.primaryColor);
-      }
+      // Debris Physics removed from Sandstorm Collide tab
     } else if (wantsBurst) {
       this.pulseTimer += clampedDt;
     }

@@ -30,17 +30,53 @@ export function getCustomMeshDirectionVector(
   }
 }
 
+export const CUSTOM_MESH_AUTO_SEGMENT_LEN = 0.5;
+
+export function getSegmentDimensions(
+  seg: { radius: number; dimensions?: [number, number, number] },
+  fallbackRadius = 0.28
+): [number, number, number] {
+  if (
+    Array.isArray(seg.dimensions) &&
+    seg.dimensions.length === 3 &&
+    seg.dimensions.every((n) => typeof n === 'number' && Number.isFinite(n))
+  ) {
+    return [
+      Math.max(0.1, seg.dimensions[0]),
+      Math.max(0.1, seg.dimensions[1]),
+      Math.max(0.1, seg.dimensions[2]),
+    ];
+  }
+  const d = Number(Math.max(0.1, (seg.radius || fallbackRadius) * 2).toFixed(2));
+  return [d, d, d];
+}
+
 export function createDefaultCustomMesh(
   direction: SandstormCustomMeshDirection = 'right',
   radius = 0.28
 ): SandstormCustomMeshConfig {
   const [dx, dy, dz] = getCustomMeshDirectionVector(direction);
+  const dim = Number(Math.max(0.1, radius * 2).toFixed(2));
   return {
     direction,
     radius,
+    directionLocked: false,
+    activeSegmentIndex: 1,
     segments: [
-      { start: [0, 0, 0], end: [dx * 1.4, dy * 1.4, dz * 1.4], radius },
-      { start: [dx * 1.4, dy * 1.4, dz * 1.4], end: [dx * 2.8, dy * 2.8, dz * 2.8], radius },
+      {
+        start: [0, 0, 0],
+        end: [dx * 0.5, dy * 0.5, dz * 0.5],
+        radius,
+        dimensions: [dim, dim, dim],
+        pinned: true,
+      },
+      {
+        start: [dx * 0.5, dy * 0.5, dz * 0.5],
+        end: [dx * 1.0, dy * 1.0, dz * 1.0],
+        radius,
+        dimensions: [dim, dim, dim],
+        pinned: true,
+      },
     ],
   };
 }
@@ -49,14 +85,107 @@ export function cloneCustomMesh(cfg?: SandstormCustomMeshConfig): SandstormCusto
   if (!cfg || !Array.isArray(cfg.segments) || cfg.segments.length === 0) {
     return createDefaultCustomMesh();
   }
+  const segments = cfg.segments.map((s) => ({
+    start: [...s.start] as [number, number, number],
+    end: [...s.end] as [number, number, number],
+    radius: s.radius,
+    dimensions: getSegmentDimensions(s, cfg.radius),
+    pinned: s.pinned !== false,
+  }));
   return {
     direction: cfg.direction,
     radius: cfg.radius,
-    segments: cfg.segments.map((s) => ({
-      start: [...s.start] as [number, number, number],
-      end: [...s.end] as [number, number, number],
-      radius: s.radius,
-    })),
+    directionLocked: Boolean(cfg.directionLocked),
+    activeSegmentIndex: Math.max(
+      0,
+      Math.min(segments.length - 1, cfg.activeSegmentIndex ?? segments.length - 1)
+    ),
+    segments,
+  };
+}
+
+/**
+ * Updates a dragged red sphere handle in full 3D local cage space.
+ * - For the tail (last) segment: automatically creates and pins a new segment every 0.5 blocks pulled.
+ * - For any pinned intermediate segment: moves only that red joint sphere, keeping neighbors connected.
+ */
+export function updateCustomMeshHandleFree3D(
+  cfg: SandstormCustomMeshConfig,
+  segmentIndex: number,
+  targetEndLocal: [number, number, number],
+  autoSegmentStep = CUSTOM_MESH_AUTO_SEGMENT_LEN
+): SandstormCustomMeshConfig {
+  const cloned = cloneCustomMesh(cfg);
+  const segs = cloned.segments;
+  const idx = Math.max(0, Math.min(segs.length - 1, segmentIndex));
+  const round3 = (n: number) => Number(n.toFixed(3));
+  const target: [number, number, number] = [
+    round3(targetEndLocal[0]),
+    round3(targetEndLocal[1]),
+    round3(targetEndLocal[2]),
+  ];
+
+  // If dragging an earlier pinned joint, keep adjacent segment starts glued to it
+  if (idx < segs.length - 1) {
+    segs[idx] = { ...segs[idx], end: target, pinned: true };
+    segs[idx + 1] = { ...segs[idx + 1], start: [...target] };
+    return {
+      ...cloned,
+      activeSegmentIndex: idx,
+      segments: segs,
+    };
+  }
+
+  // Dragging the tail red sphere: auto-create pinned segments every 0.5 blocks
+  let curIdx = idx;
+  const maxSegments = 48;
+  while (segs.length < maxSegments) {
+    const cur = segs[curIdx];
+    const dx = target[0] - cur.start[0];
+    const dy = target[1] - cur.start[1];
+    const dz = target[2] - cur.start[2];
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist <= autoSegmentStep + 0.001) {
+      segs[curIdx] = {
+        ...cur,
+        end: [
+          round3(cur.start[0] + (dist < 0.12 ? (dx / (dist || 1)) * 0.12 : dx)),
+          round3(cur.start[1] + (dist < 0.12 ? (dy / (dist || 1)) * 0.12 : dy)),
+          round3(cur.start[2] + (dist < 0.12 ? (dz / (dist || 1)) * 0.12 : dz)),
+        ],
+        pinned: true,
+      };
+      break;
+    }
+
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const uz = dz / dist;
+    const pinnedEnd: [number, number, number] = [
+      round3(cur.start[0] + ux * autoSegmentStep),
+      round3(cur.start[1] + uy * autoSegmentStep),
+      round3(cur.start[2] + uz * autoSegmentStep),
+    ];
+    const segDims = getSegmentDimensions(cur, cloned.radius);
+    segs[curIdx] = {
+      ...cur,
+      end: pinnedEnd,
+      pinned: true,
+    };
+    segs.push({
+      start: [...pinnedEnd],
+      end: [...target],
+      radius: cur.radius,
+      dimensions: [...segDims],
+      pinned: true,
+    });
+    curIdx = segs.length - 1;
+  }
+
+  return {
+    ...cloned,
+    activeSegmentIndex: segs.length - 1,
+    segments: segs,
   };
 }
 

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
+  BookOpen,
   Check,
-  Download,
   Droplets,
   Menu,
   Pencil,
@@ -29,7 +29,8 @@ interface TopBarProps {
   onOpenCompatibilityModal: () => void;
   onOpenSettings: () => void;
   onResetProject: () => void;
-  onSaveJson: () => void;
+  guideOpen: boolean;
+  onToggleGuide: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = React.memo(({
@@ -42,7 +43,8 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
   onOpenCompatibilityModal,
   onOpenSettings,
   onResetProject,
-  onSaveJson,
+  guideOpen,
+  onToggleGuide,
 }) => {
   const isVfx = editorMode === 'blockstorm_vfx';
   const isSandstorm = editorMode === 'sandstorm';
@@ -273,21 +275,26 @@ export const TopBar: React.FC<TopBarProps> = React.memo(({
 
           <button
             type="button"
-            onClick={onSaveJson}
-            data-testid="save-json-btn"
-            className={`flex items-center gap-1.5 h-8 px-2.5 sm:px-3.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              isVfx
-                ? 'bg-violet-500 hover:bg-violet-400 text-white'
-                : isSandstorm
-                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                  : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+            onClick={onToggleGuide}
+            data-testid="guide-toggle-btn"
+            aria-pressed={guideOpen}
+            title="Toggle Interactive GUIDE (hover or tap any control)"
+            className={`flex items-center gap-1.5 h-8 px-2.5 sm:px-3.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              guideOpen
+                ? isVfx
+                  ? 'bg-violet-500 border-violet-300 text-white'
+                  : isSandstorm
+                    ? 'bg-amber-500 border-amber-300 text-slate-950'
+                    : 'bg-sky-500 border-sky-300 text-slate-950'
+                : isVfx
+                  ? 'bg-violet-500/20 border-violet-400/50 text-violet-200 hover:bg-violet-500/35'
+                  : isSandstorm
+                    ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/35'
+                    : 'bg-sky-500/20 border-sky-400/50 text-sky-200 hover:bg-sky-500/35'
             }`}
           >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">
-              {isVfx ? 'Save VFX JSON' : isSandstorm ? 'Save Sandstorm' : 'Save Particle JSON'}
-            </span>
-            <span className="sm:hidden">Save</span>
+            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>GUIDE</span>
           </button>
         </div>
       </header>

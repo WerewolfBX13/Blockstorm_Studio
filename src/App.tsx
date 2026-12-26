@@ -43,6 +43,7 @@ import { VfxRightSidebar } from './components/VfxRightSidebar';
 import { SandstormRightSidebar } from './components/SandstormRightSidebar';
 import { ExportModal } from './components/ExportModal';
 import { BlockstormSettingsModal } from './components/BlockstormSettingsModal';
+import { GuideOverlay } from './components/GuideOverlay';
 import { CanvasRecorderHandle, startCanvasWebmRecording } from './utils/canvasRecorder';
 import { ViewportSize, computeStudioLayout } from './utils/mobileLayout';
 import { saveTextFileToDevice } from './utils/fileSave';
@@ -118,6 +119,7 @@ export default function App() {
   const [recordIncludeJson, setRecordIncludeJson] = useState(true);
   const [recordCycleMode, setRecordCycleMode] = useState<'cycle' | 'manual'>('cycle');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<'viewport' | 'controls' | 'palette'>('viewport');
   const [landscapePanel, setLandscapePanel] = useState<'controls' | 'palette' | null>('controls');
   const [viewportSize, setViewportSize] = useState<ViewportSize>(readViewportSize);
@@ -155,7 +157,7 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (modalState.open) return;
+      if (modalState.open || guideOpen) return;
       const active = document.activeElement as HTMLElement | null;
       if (
         !settingsOpen &&
@@ -169,7 +171,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalState.open, settingsOpen]);
+  }, [modalState.open, guideOpen, settingsOpen]);
 
   // Disable browser copy, cut, and paste outside editable inputs
   useEffect(() => {
@@ -515,7 +517,11 @@ export default function App() {
   ) : isSandstorm ? (
     <SandstormLeftSidebar
       state={sandstormState}
+      particleLibrary={particleLibrary}
+      vfxLibrary={vfxLibrary}
       onChangeState={setSandstormState}
+      onRegisterLibraryParticle={registerLibraryParticle}
+      onRegisterLibraryVfx={registerLibraryVfx}
       recentEvents={recentSandstormEvents}
       unlockParameters={globalSettings.unlockParameters}
     />
@@ -602,7 +608,8 @@ export default function App() {
         }
         onOpenSettings={() => setSettingsOpen(true)}
         onResetProject={handleResetProject}
-        onSaveJson={handleDownloadJson}
+        guideOpen={guideOpen}
+        onToggleGuide={() => setGuideOpen((prev) => !prev)}
       />
 
       {statusBanner && (
@@ -829,6 +836,12 @@ export default function App() {
         settings={globalSettings}
         onChange={setGlobalSettings}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <GuideOverlay
+        open={guideOpen}
+        editorMode={editorMode}
+        onClose={() => setGuideOpen(false)}
       />
     </div>
   );

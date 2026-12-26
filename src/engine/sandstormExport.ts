@@ -45,10 +45,16 @@ export function generateSandstormModJson(state: SandstormProjectState): Sandstor
       customMesh: state.emitter.customMesh
         ? {
             ...state.emitter.customMesh,
+            directionLocked: Boolean(state.emitter.customMesh.directionLocked),
+            activeSegmentIndex: state.emitter.customMesh.activeSegmentIndex,
             segments: state.emitter.customMesh.segments.map((s) => ({
               start: [...s.start] as [number, number, number],
               end: [...s.end] as [number, number, number],
               radius: s.radius,
+              dimensions: s.dimensions
+                ? ([...s.dimensions] as [number, number, number])
+                : undefined,
+              pinned: s.pinned !== false,
             })),
           }
         : undefined,
@@ -254,6 +260,17 @@ function sanitizeTriggerNode(
     action,
     preset,
     sfxPreset: typeof obj.sfxPreset === 'string' ? obj.sfxPreset : undefined,
+    audioDataUrl: typeof obj.audioDataUrl === 'string' ? obj.audioDataUrl : undefined,
+    sourceType:
+      obj.sourceType === 'builtin' ||
+      obj.sourceType === 'imported' ||
+      obj.sourceType === 'particle' ||
+      obj.sourceType === 'vfx'
+        ? obj.sourceType
+        : undefined,
+    importedIdentifier:
+      typeof obj.importedIdentifier === 'string' ? obj.importedIdentifier : undefined,
+    importedConfig: obj.importedConfig,
     enabled: obj.enabled !== false,
     delaySec: typeof obj.delaySec === 'number' && Number.isFinite(obj.delaySec) ? obj.delaySec : 0,
     triggerPoint:

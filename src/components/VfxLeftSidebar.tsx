@@ -11,7 +11,6 @@ import {
   VfxFadeStyle,
   VfxHitBehavior,
   VfxLeftTab,
-  VfxPixelMode,
   VfxProjectState,
   VfxPuffStyle,
 } from '../types/vfx';
@@ -923,60 +922,53 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
             </div>
 
             <div
-              className="space-y-1.5"
-              data-guide="Pixel Shader Mode | Pixelated snaps UVs to coarse Minecraft texels; Dithered applies a Bayer 4x4 halftone fade; Smooth disables quantization."
+              className="space-y-2.5"
+              data-guide="Pixel Filter | Adjusts Pixelate Density from 0 (smooth) to 4.0 (chunky retro Minecraft shader texels)."
             >
-              <span className="text-xs font-medium text-slate-200 block">Pixel Shader Mode</span>
-              <div className="grid grid-cols-3 gap-1 bg-[#121418] p-1 rounded border border-white/10">
-                {(
-                  [
-                    { id: 'pixelated', label: 'Pixelated' },
-                    { id: 'dithered', label: 'Dithered' },
-                    { id: 'smooth', label: 'Smooth' },
-                  ] as { id: VfxPixelMode; label: string }[]
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() =>
-                      onChangeState((p) => ({
-                        ...p,
-                        shader: { ...p.shader, pixelMode: m.id },
-                      }))
-                    }
-                    className={`py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
-                      state.shader.pixelMode === m.id
-                        ? 'bg-violet-500 text-slate-950'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-200">Pixel Filter</span>
+                <span className="text-[10.5px] font-mono text-violet-300 tabular-nums">
+                  {state.shader.pixelMode === 'smooth'
+                    ? 'Smooth'
+                    : `${state.shader.pixelResolution}px`}
+                </span>
               </div>
+              <SliderRow
+                id="vfx-pixelate-density"
+                label="Pixelate Density"
+                value={
+                  state.shader.pixelMode === 'smooth'
+                    ? 0
+                    : Number(
+                        Math.max(
+                          0,
+                          Math.min(4, ((64 - state.shader.pixelResolution) / 56) * 4)
+                        ).toFixed(1)
+                      )
+                }
+                min={0}
+                max={4.0}
+                step={0.1}
+                unlockMax={unlockParameters}
+                hint="0 = smooth shader; higher values = chunkier retro Minecraft texels"
+                guide="Pixelate Density | Controls pixel filter strength (0 smooth up to 4.0 chunky texels)."
+                onChange={(v) => {
+                  const density = clamp(v, 0, unlockParameters ? 999 : 4);
+                  const nextRes =
+                    density <= 0.05
+                      ? 64
+                      : Math.round(clamp(64 - (density / 4) * 56, 4, 64));
+                  onChangeState((p) => ({
+                    ...p,
+                    shader: {
+                      ...p.shader,
+                      pixelMode: density <= 0.05 ? 'smooth' : 'pixelated',
+                      pixelResolution: nextRes,
+                    },
+                  }));
+                }}
+              />
             </div>
-
-            <SliderRow
-              id="vfx-pixel-res"
-              label="Pixel Grid Density"
-              value={state.shader.pixelResolution}
-              min={8}
-              max={64}
-              step={2}
-              unit="px"
-              unlockMax={unlockParameters}
-              hint="Lower values = chunkier retro Minecraft shader texels"
-              guide="Pixel Grid Density | Sets UV snapping resolution. Lower numbers produce chunkier retro pixel art blocks."
-              onChange={(v) =>
-                onChangeState((p) => ({
-                  ...p,
-                  shader: {
-                    ...p.shader,
-                    pixelResolution: Math.round(clamp(v, 8, unlockParameters ? 999 : 64)),
-                  },
-                }))
-              }
-            />
             <SliderRow
               id="vfx-color-steps"
               label="Color Band Steps"
@@ -1687,7 +1679,7 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
             <div>
               <h2 className="text-xs font-semibold text-slate-100">VFX Events & Chained Particles</h2>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                All events start disabled by default. Import `.particle.json` stacks, `.vfx.json` Blockstorm Particle chains, or audio SFX on Start, Impact, Peak, or Expire.
+                Create custom chain of events.
               </p>
             </div>
 
