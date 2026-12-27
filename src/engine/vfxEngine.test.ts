@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { VFX_PRESETS } from '../types/vfx';
+import { computeVfxPixelateDensity } from '../components/VfxPixelFilterPass';
 import {
   DEFAULT_GLOBAL_SETTINGS,
   VFX_COLOR_PALETTES,
@@ -1226,5 +1227,17 @@ test('getVfxVertexShaderForArchetype and getVfxFragmentShaderForArchetype prune 
   assert.equal(getVfxVertexShaderForArchetype(10).includes('vFbm3('), false);
   assert.equal(getVfxVertexShaderForArchetype(17).includes('vFbm3('), true);
   assert.equal(getVfxVertexShaderForArchetype(79).includes('vFbm3('), true);
+});
+
+test('computeVfxPixelateDensity maps pixelMode and resolution to screen-space density and shaders guard snapUv', () => {
+  assert.equal(computeVfxPixelateDensity('smooth', 24), 0);
+  assert.equal(computeVfxPixelateDensity('pixelated', 64), 0);
+  assert.equal(computeVfxPixelateDensity('pixelated', 36), 2);
+  assert.equal(computeVfxPixelateDensity('pixelated', 8), 4);
+  assert.equal(computeVfxPixelateDensity('pixelated', 4), 4);
+
+  const frag = getVfxFragmentShaderForArchetype(10);
+  assert.ok(frag.includes('uniform float uScreenPixelFilter;'));
+  assert.ok(frag.includes('uScreenPixelFilter > 0.5'));
 });
 

@@ -554,6 +554,7 @@ export class VfxViewportController {
       uProgress: { value: 0 },
       uOnceFade: { value: 1 },
       uPixelMode: { value: 0 },
+      uScreenPixelFilter: { value: 1 },
       uPixelRes: { value: 24 },
       uColorSteps: { value: 6 },
       uPrimaryColor: { value: new THREE.Color('#38bdf8') },
@@ -4066,6 +4067,7 @@ export class VfxViewportController {
     this.bounceGroup.visible = true;
 
     const pixModeIdx = vfx.shader.pixelMode === 'pixelated' ? 0 : vfx.shader.pixelMode === 'dithered' ? 1 : 2;
+    const screenPixelFilterVal = vfx.shader.pixelMode === 'pixelated' ? 1.0 : 0.0;
     const archIdx = ARCHETYPE_SHADER_INDEX[vfx.archetype];
     const blend = vfx.shader.blendMode === 'add' ? THREE.AdditiveBlending : THREE.NormalBlending;
 
@@ -5774,6 +5776,7 @@ export class VfxViewportController {
     su.uProgress.value = progress;
     su.uOnceFade.value = onceFade;
     su.uPixelMode.value = pixModeIdx;
+    su.uScreenPixelFilter.value = screenPixelFilterVal;
     su.uPixelRes.value = vfx.shader.pixelResolution;
     su.uColorSteps.value = vfx.shader.colorSteps;
     su.uPrimaryColor.value.copy(this.cachedPrimaryColor);
@@ -5820,6 +5823,7 @@ export class VfxViewportController {
         mat.uniforms.uProgress.value = progress;
         mat.uniforms.uOnceFade.value = onceFade;
         mat.uniforms.uPixelMode.value = pixModeIdx;
+        mat.uniforms.uScreenPixelFilter.value = screenPixelFilterVal;
         mat.uniforms.uPixelRes.value = vfx.shader.pixelResolution;
         mat.uniforms.uColorSteps.value = vfx.shader.colorSteps;
         mat.uniforms.uPrimaryColor.value.copy(this.cachedPrimaryColor);

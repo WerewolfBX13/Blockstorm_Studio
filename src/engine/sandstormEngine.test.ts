@@ -776,4 +776,77 @@ test('Sandstorm bursts do not spawn 3D pixel debris', () => {
   assert.equal(engine.debris.length, 0, 'Sandstorm should not auto-spawn debris');
 });
 
+test('chained Vanilla particle and Blockstorm VFX nodes invoke onTrigger with worldPos without spawning goo blobs', () => {
+  const engine = new SandstormSimulationEngine();
+  engine.reset(909);
+  const state = createInitialSandstormState();
+  state.origin = [1, 2, 3];
+  state.emitter = {
+    ...state.emitter,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 1,
+    emissionRate: 0,
+    lifetime: 2.0,
+  };
+  state.events = {
+    atSpawn: [
+      {
+        id: 'pt-1',
+        name: 'Sparkle',
+        action: 'spawnParticle',
+        preset: 'Sparkle',
+        sourceType: 'particle',
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [0.5, 1.0, -0.5],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 12,
+      },
+      {
+        id: 'vfx-1',
+        name: 'Explosion',
+        action: 'spawnParticle',
+        preset: 'Explosion',
+        sourceType: 'vfx',
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [0, 0.25, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 1,
+      },
+    ],
+    atLifetime: [],
+    atCollision: [],
+    atDeath: [],
+    advanced: { expireOnContact: false, triggerOnBounceCount: 0 },
+  };
+
+  const triggered: { id: string; sourceType?: string; worldPos?: [number, number, number] }[] = [];
+  engine.step(0.05, state, true, 'once', {
+    onTrigger: (_kind, node, worldPos) => {
+      triggered.push({ id: node.id, sourceType: node.sourceType, worldPos });
+    },
+  });
+
+  // Only the single leader goo particle should exist — zero child metaball blobs!
+  assert.equal(engine.particles.length, 1, 'Chained particle/vfx nodes must not spawn Sandstorm goo blobs');
+  assert.equal(triggered.length, 2, 'Both chained particle and vfx nodes must invoke onTrigger');
+  assert.equal(triggered[0].id, 'pt-1');
+  assert.equal(triggered[0].sourceType, 'particle');
+  assert.ok(triggered[0].worldPos && triggered[0].worldPos.length === 3);
+  assert.equal(triggered[1].id, 'vfx-1');
+  assert.equal(triggered[1].sourceType, 'vfx');
+  assert.ok(triggered[1].worldPos && triggered[1].worldPos.length === 3);
+
+  // Verify multiple Spawn VFX rows round-trip through Mod JSON export/import
+  const exported = generateSandstormModJson(state);
+  const parsed = parseSandstormModJson(JSON.stringify(exported));
+  assert.equal(parsed.events.atSpawn.length, 2);
+  assert.equal(parsed.events.atSpawn[0].sourceType, 'particle');
+  assert.equal(parsed.events.atSpawn[1].sourceType, 'vfx');
+});
+
 

@@ -815,7 +815,11 @@ export class SandstormViewportController {
     state: SandstormProjectState,
     isPlaying: boolean,
     playbackMode: 'loop' | 'once',
-    onTrigger?: (kind: SandstormTriggerKind, node: SandstormTriggerNode) => void,
+    onTrigger?: (
+      kind: SandstormTriggerKind,
+      node: SandstormTriggerNode,
+      worldPos?: [number, number, number]
+    ) => void,
     sceneColliders?: SandstormSceneColliders
   ): number {
     this.elapsed += dt;

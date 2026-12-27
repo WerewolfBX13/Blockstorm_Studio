@@ -5,6 +5,7 @@ export const GLSL_VFX_UTILS = `
   uniform float uProgress;
   uniform float uOnceFade;
   uniform float uPixelMode; // 0 = pixelated, 1 = dithered, 2 = smooth
+  uniform float uScreenPixelFilter; // 1 = apply screen-space pixel filter over VFX, skip mesh-UV snapping
   uniform float uPixelRes;
   uniform float uColorSteps;
   uniform vec3 uPrimaryColor;
@@ -104,7 +105,7 @@ export const GLSL_VFX_UTILS = `
   }
 
   vec2 snapUv(vec2 uv, vec2 scale) {
-    if (uPixelMode > 1.5) return uv;
+    if (uPixelMode > 1.5 || uScreenPixelFilter > 0.5) return uv;
     vec2 grid = max(vec2(4.0), uPixelRes * scale);
     return (floor(uv * grid) + 0.5) / grid;
   }
@@ -2529,7 +2530,7 @@ export const VFX_FRAGMENT_SHADER = `
     if (uArchetype == 119.0) {
       archMatched = true;
       vec3 sp = normalize(vLocalPos + vec3(0.0001)) * 3.35;
-      if (uPixelMode < 1.5) {
+      if (uPixelMode < 1.5 && uScreenPixelFilter < 0.5) {
         sp = floor(sp * 10.0) / 10.0;
       }
       vec3 cellBase = floor(sp);
@@ -3217,6 +3218,7 @@ export function createVfxShaderMaterial(
       uProgress: { value: 0 },
       uOnceFade: { value: 1 },
       uPixelMode: { value: 0 },
+      uScreenPixelFilter: { value: 1 },
       uPixelRes: { value: 24 },
       uColorSteps: { value: 6 },
       uPrimaryColor: { value: new THREE.Color(initial?.primaryColor || '#38bdf8') },
@@ -3272,6 +3274,7 @@ export function createStylizedPuffMaterial(kind: StylizedPuffKind): THREE.Shader
       uProgress: { value: 0 },
       uOnceFade: { value: 1 },
       uPixelMode: { value: 0 },
+      uScreenPixelFilter: { value: 1 },
       uPixelRes: { value: 24 },
       uColorSteps: { value: 5 },
       uPrimaryColor: { value: new THREE.Color('#f97316') },

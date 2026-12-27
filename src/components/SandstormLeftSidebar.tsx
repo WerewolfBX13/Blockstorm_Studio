@@ -712,7 +712,8 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
     const eventFileInputRef = useRef<HTMLInputElement | null>(null);
     const pendingEventImport = useRef<{
       kind: SandstormTriggerKind;
-      target: 'audio' | 'particle' | 'vfx' | 'sandstorm';
+      target: 'audio' | 'any_vfx';
+      nodeId?: string;
     } | null>(null);
 
     const totalTreeNodes = countSandstormTreeNodes(state.events);
@@ -727,33 +728,22 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
     const setCollision = (patch: Partial<SandstormProjectState['collision']>) =>
       onChangeState((p) => ({ ...p, collision: { ...p.collision, ...patch } }));
 
-    type SlotKey = 'sfx' | 'particle' | 'vfx' | 'sandstorm';
-    const getSlotNodeId = (kind: SandstormTriggerKind, slot: SlotKey) => `ss-slot-${kind}-${slot}`;
-
-    const findSlotNode = (
+    const getSfxNode = (
       events: SandstormEventsConfig,
-      kind: SandstormTriggerKind,
-      slot: SlotKey
+      kind: SandstormTriggerKind
     ): SandstormTriggerNode | undefined => {
-      const slotId = getSlotNodeId(kind, slot);
       const list = events[kind];
-      const byId = list.find((n) => n.id === slotId);
-      if (byId) return byId;
-      if (slot === 'sfx') return list.find((n) => n.action === 'playSfx');
-      if (slot === 'particle') return list.find((n) => n.action === 'spawnParticle' && n.sourceType === 'particle');
-      if (slot === 'vfx') return list.find((n) => n.action === 'spawnParticle' && n.sourceType === 'vfx');
-      return list.find((n) => n.action === 'evolve');
+      return list.find((n) => n.id === `ss-slot-${kind}-sfx`) || list.find((n) => n.action === 'playSfx');
     };
 
-    const upsertSlotNode = (
+    const upsertSfxNode = (
       kind: SandstormTriggerKind,
-      slot: SlotKey,
       patch: Partial<SandstormTriggerNode>
     ) => {
-      const slotId = getSlotNodeId(kind, slot);
+      const slotId = `ss-slot-${kind}-sfx`;
       onChangeState((p) => {
         const list = p.events[kind];
-        const existing = findSlotNode(p.events, kind, slot);
+        const existing = getSfxNode(p.events, kind);
         if (existing) {
           return {
             ...p,
@@ -763,24 +753,13 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
             },
           };
         }
-        const defaultAction: SandstormTriggerAction =
-          slot === 'sfx' ? 'playSfx' : slot === 'sandstorm' ? 'evolve' : 'spawnParticle';
-        const defaultSourceType =
-          slot === 'particle' ? 'particle' : slot === 'vfx' ? 'vfx' : 'builtin';
         const newNode: SandstormTriggerNode = {
           id: slotId,
-          name:
-            slot === 'sfx'
-              ? `${TRIGGER_META[kind].short}_SFX`
-              : slot === 'particle'
-                ? `${TRIGGER_META[kind].short}_Particle`
-                : slot === 'vfx'
-                  ? `${TRIGGER_META[kind].short}_VFX`
-                  : `${TRIGGER_META[kind].short}_Sandstorm`,
-          action: defaultAction,
-          preset: slot === 'sandstorm' ? 'Sparkle' : 'Explosion',
+          name: `${TRIGGER_META[kind].short}_SFX`,
+          action: 'playSfx',
+          preset: 'Sparkle',
           sfxPreset: 'whoosh',
-          sourceType: defaultSourceType,
+          sourceType: 'builtin',
           enabled: true,
           delaySec: kind === 'atLifetime' ? 0.4 : 0,
           triggerPoint: kind === 'atLifetime' ? 0.5 : undefined,
@@ -803,12 +782,171 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
       });
     };
 
+    const makeDefaultSpawnVfxNode = (
+      kind: SandstormTriggerKind,
+      p: SandstormProjectState,
+      idOverride?: string,
+      patch?: Partial<SandstormTriggerNode>
+    ): SandstormTriggerNode => ({
+      id: idOverride || `ss-vfx-${kind}-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      name: 'Sparkle',
+      action: 'evolve',
+      preset: 'Sparkle',
+      sfxPreset: 'whoosh',
+      sourceType: 'builtin',
+      enabled: true,
+      delaySec: kind === 'atLifetime' ? 0.4 : 0,
+      triggerPoint: kind === 'atLifetime' ? 0.5 : undefined,
+      offsetPos: [0, 0, 0],
+      inheritedVelocity: 0.2,
+      scaleMultiplier: 1.0,
+      particleCount: 18,
+      primaryColor: p.fluid.primaryColor,
+      secondaryColor: p.fluid.secondaryColor,
+      accentColor: p.fluid.accentColor,
+      ...patch,
+    });
+
+    const upsertSpawnVfxNode = (
+      kind: SandstormTriggerKind,
+      nodeId: string,
+      patch: Partial<SandstormTriggerNode>
+    ) => {
+      onChangeState((p) => {
+        const list = p.events[kind];
+        const exists = list.some((n) => n.id === nodeId);
+        if (exists) {
+          return {
+            ...p,
+            events: {
+              ...p.events,
+              [kind]: list.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)),
+            },
+          };
+        }
+        return {
+          ...p,
+          events: {
+            ...p.events,
+            [kind]: [...list, makeDefaultSpawnVfxNode(kind, p, nodeId, patch)],
+          },
+        };
+      });
+    };
+
+    const addSpawnVfxRow = (kind: SandstormTriggerKind) => {
+      onChangeState((p) => ({
+        ...p,
+        events: {
+          ...p.events,
+          [kind]: [...p.events[kind], makeDefaultSpawnVfxNode(kind, p)],
+        },
+      }));
+    };
+
+    const removeSpawnVfxRow = (kind: SandstormTriggerKind, nodeId: string) => {
+      onChangeState((p) => ({
+        ...p,
+        events: {
+          ...p.events,
+          [kind]: p.events[kind].filter((n) => n.id !== nodeId),
+        },
+      }));
+    };
+
+    const getUnifiedNodeValue = (node: SandstormTriggerNode | undefined): string => {
+      if (!node) return 'ss:Sparkle';
+      if (node.sourceType === 'imported') {
+        return `libss:${node.importedIdentifier || node.name}`;
+      }
+      if (node.sourceType === 'vfx') {
+        if (node.importedIdentifier && vfxLibrary[node.importedIdentifier]) {
+          return `libvfx:${node.importedIdentifier}`;
+        }
+        if (node.importedConfig && node.importedIdentifier) {
+          return `libvfx:${node.importedIdentifier}`;
+        }
+        return `vfx:${node.name}`;
+      }
+      if (node.sourceType === 'particle') {
+        if (node.importedIdentifier && particleLibrary[node.importedIdentifier]) {
+          return `libpt:${node.importedIdentifier}`;
+        }
+        if (node.importedConfig && node.importedIdentifier) {
+          return `libpt:${node.importedIdentifier}`;
+        }
+        return `pt:${node.name}`;
+      }
+      return `ss:${node.preset || 'Sparkle'}`;
+    };
+
+    const applyUnifiedNodeValue = (
+      kind: SandstormTriggerKind,
+      nodeId: string,
+      encoded: string
+    ) => {
+      const colonIdx = encoded.indexOf(':');
+      if (colonIdx === -1) return;
+      const prefix = encoded.slice(0, colonIdx);
+      const val = encoded.slice(colonIdx + 1);
+      if (prefix === 'ss') {
+        upsertSpawnVfxNode(kind, nodeId, {
+          enabled: true,
+          action: 'evolve',
+          sourceType: 'builtin',
+          preset: val as SandstormCorePresetName,
+          name: val,
+          importedIdentifier: undefined,
+          importedConfig: undefined,
+        });
+      } else if (prefix === 'vfx') {
+        upsertSpawnVfxNode(kind, nodeId, {
+          enabled: true,
+          action: 'spawnParticle',
+          sourceType: 'vfx',
+          name: val,
+          importedIdentifier: undefined,
+          importedConfig: undefined,
+        });
+      } else if (prefix === 'pt') {
+        upsertSpawnVfxNode(kind, nodeId, {
+          enabled: true,
+          action: 'spawnParticle',
+          sourceType: 'particle',
+          name: val,
+          importedIdentifier: undefined,
+          importedConfig: undefined,
+        });
+      } else if (prefix === 'libvfx') {
+        const libCfg = vfxLibrary[val];
+        upsertSpawnVfxNode(kind, nodeId, {
+          enabled: true,
+          action: 'spawnParticle',
+          sourceType: 'vfx',
+          importedIdentifier: val,
+          importedConfig: libCfg ?? undefined,
+          name: libCfg?.identifier.split(':').pop() || val,
+        });
+      } else if (prefix === 'libpt') {
+        const libCfg = particleLibrary[val];
+        upsertSpawnVfxNode(kind, nodeId, {
+          enabled: true,
+          action: 'spawnParticle',
+          sourceType: 'particle',
+          importedIdentifier: val,
+          importedConfig: libCfg ?? undefined,
+          name: libCfg?.identifier.split(':').pop() || val,
+        });
+      }
+    };
+
     const triggerEventImport = (
       kind: SandstormTriggerKind,
-      target: 'audio' | 'particle' | 'vfx' | 'sandstorm'
+      target: 'audio' | 'any_vfx',
+      nodeId?: string
     ) => {
       setEventImportError(null);
-      pendingEventImport.current = { kind, target };
+      pendingEventImport.current = { kind, target, nodeId };
       if (eventFileInputRef.current) {
         eventFileInputRef.current.accept =
           target === 'audio'
@@ -832,7 +970,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
 
         if (pending.target === 'audio') {
           const cleanName = file.name.replace(/\.(wav|ogg|mp3)$/i, '');
-          upsertSlotNode(pending.kind, 'sfx', {
+          upsertSfxNode(pending.kind, {
             enabled: true,
             action: 'playSfx',
             sourceType: 'imported',
@@ -844,15 +982,18 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           return;
         }
 
+        const targetNodeId =
+          pending.nodeId || `ss-vfx-${pending.kind}-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+
         try {
           const rawObj = JSON.parse(text) as Record<string, unknown>;
           const isVfx = Boolean(rawObj?.blockstorm_vfx);
           const isSandstorm = rawObj?.type === 'blockstorm:sandstorm_particle';
           const isParticle = Boolean(rawObj?.particle_effect);
 
-          if (pending.target === 'sandstorm' || isSandstorm) {
+          if (isSandstorm) {
             const parsedSs = parseSandstormModJson(text);
-            upsertSlotNode(pending.kind, 'sandstorm', {
+            upsertSpawnVfxNode(pending.kind, targetNodeId, {
               enabled: true,
               action: 'evolve',
               sourceType: 'imported',
@@ -861,13 +1002,13 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               importedConfig: parsedSs,
               name: parsedSs.identifier.split(':').pop() || parsedSs.preset,
             });
-          } else if (pending.target === 'vfx' || (isVfx && !isParticle)) {
+          } else if (isVfx && !isParticle) {
             const parsedVfx = parseVfxJson(rawObj, {
               fallbackFilename: file.name,
               library: vfxLibrary,
             });
             onRegisterLibraryVfx?.(parsedVfx);
-            upsertSlotNode(pending.kind, 'vfx', {
+            upsertSpawnVfxNode(pending.kind, targetNodeId, {
               enabled: true,
               action: 'spawnParticle',
               sourceType: 'vfx',
@@ -881,7 +1022,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               library: particleLibrary,
             });
             onRegisterLibraryParticle?.(parsedParticle);
-            upsertSlotNode(pending.kind, 'particle', {
+            upsertSpawnVfxNode(pending.kind, targetNodeId, {
               enabled: true,
               action: 'spawnParticle',
               sourceType: 'particle',
@@ -1007,10 +1148,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           {state.activeTab === 'emitter' && (
             <>
               {/* Particle Mesh Toggle ABOVE Emitter Shape */}
-              <section
-                className="space-y-2"
-                data-guide="Particle Mesh | Choose Metaball for screen-space liquid goo blending or Sprite to render textured/flipbook sprites with Color Ramp & Rainbow support."
-              >
+              <section className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold text-slate-100">Particle Mesh</h3>
                   <span className="text-[10px] text-slate-400">
@@ -1025,6 +1163,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   <button
                     type="button"
                     aria-pressed={state.particleMesh === 'metaball'}
+                    data-guide="Metaball Mesh | Renders particles as screen-space blended liquid goo droplets."
                     onClick={() => onChangeState((p) => ({ ...p, particleMesh: 'metaball' }))}
                     className={`py-1.5 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
                       state.particleMesh === 'metaball'
@@ -1037,6 +1176,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   <button
                     type="button"
                     aria-pressed={state.particleMesh === 'sprite'}
+                    data-guide="Sprite Mesh | Renders textured/flipbook sprites with Color Ramp & Rainbow support."
                     onClick={() => onChangeState((p) => ({ ...p, particleMesh: 'sprite' }))}
                     className={`py-1.5 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
                       state.particleMesh === 'sprite'
@@ -1050,10 +1190,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               </section>
 
               {/* 12 Emitter Shapes */}
-              <section
-                className="space-y-2.5 pt-3 border-t border-white/10"
-                data-guide="Emitter Shape | Selects the 3D spawning volume or curve. Choose Mesh Custom to draw a segmented cylinder with blue root and red tail spheres."
-              >
+              <section className="space-y-2.5 pt-3 border-t border-white/10">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold text-slate-100">Emitter Shape</h3>
                   <div className="flex items-center gap-1.5">
@@ -1077,6 +1214,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                       <button
                         key={sh.id}
                         type="button"
+                        data-guide={`${sh.label} Shape | Emits particles from a ${sh.sub.toLowerCase()} volume.`}
                         onClick={() => setEmitter({ shape: sh.id })}
                         className={`py-1.5 px-1 rounded border text-center transition-colors cursor-pointer ${
                           active
@@ -1122,7 +1260,6 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                     <div
                       className="mt-2 p-2.5 rounded-md bg-[#121418] border border-amber-400/35 space-y-2.5"
                       data-testid="sandstorm-custom-mesh-panel"
-                      data-guide="Custom Mesh | Free 3D camera-tilt segmenting. Pulling the tip auto-creates and pins a new segment every 0.5 blocks. Drag any red sphere individually and adjust each segment's Bounding Dimensions."
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-amber-200">
@@ -1142,6 +1279,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                           id="ss-cm-dir-lock"
                           label="Lock X-View Axis"
                           description="Off uses camera-tilt free 3D segmenting."
+                          guide="Lock X-View Axis | Yes locks segments to Right/Left/Front/Back; No lets you draw freely in 3D based on camera tilt."
                           value={Boolean(cm.directionLocked)}
                           onChange={(locked) =>
                             setEmitter({
@@ -1162,6 +1300,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                 key={dir}
                                 type="button"
                                 aria-pressed={cm.direction === dir}
+                                data-guide={`Axis ${dir} | Locks Custom Mesh segments along the ${dir} horizontal direction.`}
                                 onClick={() => {
                                   const [dx, dy, dz] = getCustomMeshDirectionVector(dir);
                                   const rebuilt = cm.segments.map((seg, idx) => {
@@ -1228,6 +1367,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                 key={idx}
                                 type="button"
                                 aria-pressed={selected}
+                                data-guide={`Select Segment ${idx + 1} | Highlights this segment to adjust its individual bounding box dimensions.`}
                                 onClick={() =>
                                   setEmitter({
                                     customMesh: { ...cm, activeSegmentIndex: idx },
@@ -1257,6 +1397,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                         <AmberSliderRow
                           id="ss-cm-seg-w"
                           label="Width (X)"
+                          guide={`Segment ${activeIdx + 1} Width | Sets the local X bounding width of this segment.`}
                           value={activeDims[0]}
                           min={0.1}
                           max={4.0}
@@ -1268,6 +1409,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                         <AmberSliderRow
                           id="ss-cm-seg-h"
                           label="Height (Y)"
+                          guide={`Segment ${activeIdx + 1} Height | Sets the local Y bounding height of this segment.`}
                           value={activeDims[1]}
                           min={0.1}
                           max={4.0}
@@ -1279,6 +1421,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                         <AmberSliderRow
                           id="ss-cm-seg-d"
                           label="Depth (Z)"
+                          guide={`Segment ${activeIdx + 1} Depth | Sets the local Z bounding depth of this segment.`}
                           value={activeDims[2]}
                           min={0.1}
                           max={4.0}
@@ -1292,6 +1435,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                       <div className="grid grid-cols-3 gap-1">
                         <button
                           type="button"
+                          data-guide="+ Segment | Appends a new 0.5m pinned segment to the tip of the Custom Mesh."
                           onClick={() => {
                             const last = cm.segments[cm.segments.length - 1];
                             const start: [number, number, number] = last ? [...last.end] : [0, 0, 0];
@@ -1340,6 +1484,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                         <button
                           type="button"
                           disabled={cm.segments.length <= 1}
+                          data-guide="Undo Segment | Removes the last pinned segment from the Custom Mesh."
                           onClick={() => {
                             const nextSegs = cm.segments.slice(0, -1);
                             setEmitter({
@@ -1356,6 +1501,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                         </button>
                         <button
                           type="button"
+                          data-guide="Reset Custom Mesh | Resets the Custom Mesh back to a single starting segment."
                           onClick={() =>
                             setEmitter({
                               customMesh: createDefaultCustomMesh(cm.direction, cm.radius),
@@ -1372,14 +1518,12 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               </section>
 
               {/* Bounding Dimensions + Bound To Cage + Cage Rotation */}
-              <section
-                className="space-y-3 pt-3 border-t border-white/10"
-                data-guide="Bounding Dimensions | Sets Width (X), Height (Y), and Depth (Z) of the emitter volume cage."
-              >
+              <section className="space-y-3 pt-3 border-t border-white/10">
                 <h3 className="text-xs font-semibold text-slate-100">Bounding Dimensions</h3>
                 <AmberSliderRow
                   id="ss-dim-x"
                   label="Width (X)"
+                  guide="Width (X) | Sets the horizontal X span of the emitter bounding cage in blocks."
                   value={state.emitter.dimensions[0]}
                   min={0.1}
                   max={8}
@@ -1395,6 +1539,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-dim-y"
                   label="Height (Y)"
+                  guide="Height (Y) | Sets the vertical Y height of the emitter bounding cage in blocks."
                   value={state.emitter.dimensions[1]}
                   min={0.1}
                   max={8}
@@ -1410,6 +1555,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-dim-z"
                   label="Depth (Z)"
+                  guide="Depth (Z) | Sets the forward Z depth of the emitter bounding cage in blocks."
                   value={state.emitter.dimensions[2]}
                   min={0.1}
                   max={8}
@@ -1428,19 +1574,18 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                     id="ss-bound-to-cage"
                     label="Bound To Cage"
                     description="Keeps particles clamped inside the cage's bounding box."
+                    guide="Bound To Cage | Keeps spawned particles clamped inside the rotated bounding box walls."
                     value={state.emitter.boundToCage}
                     onChange={(next) => setEmitter({ boundToCage: next })}
                   />
                 </div>
 
-                <div
-                  className="space-y-2.5 pt-1"
-                  data-guide="Cage Rotation | Rotates the emitter cage and Custom Mesh cylinder along X, Y, and Z angles."
-                >
+                <div className="space-y-2.5 pt-1">
                   <h4 className="text-[11px] font-semibold text-slate-200">Cage Rotation</h4>
                   <AmberSliderRow
                     id="ss-cage-rot-x"
                     label="Cage Rot X"
+                    guide="Cage Rot X | Tilts the emitter cage and Custom Mesh forward or backward around X."
                     value={state.emitter.cageRotation[0]}
                     min={-180}
                     max={180}
@@ -1461,6 +1606,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   <AmberSliderRow
                     id="ss-cage-rot-y"
                     label="Cage Rot Y"
+                    guide="Cage Rot Y | Rotates the emitter cage and Custom Mesh horizontally around Y."
                     value={state.emitter.cageRotation[1]}
                     min={-180}
                     max={180}
@@ -1481,6 +1627,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   <AmberSliderRow
                     id="ss-cage-rot-z"
                     label="Cage Rot Z"
+                    guide="Cage Rot Z | Rolls the emitter cage and Custom Mesh sideways around Z."
                     value={state.emitter.cageRotation[2]}
                     min={-180}
                     max={180}
@@ -1502,14 +1649,12 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               </section>
 
               {/* Emission & Evolution */}
-              <section
-                className="space-y-3 pt-3 border-t border-white/10"
-                data-guide="Emission & Evolution | Controls particle cap, rate, bursts, pulse interval, lifetime, size/rotation interpolation, jitter, and fade."
-              >
+              <section className="space-y-3 pt-3 border-t border-white/10">
                 <h3 className="text-xs font-semibold text-slate-100">Emission & Evolution</h3>
                 <AmberSliderRow
                   id="ss-amount"
                   label="Particle Cap"
+                  guide="Particle Cap | Maximum number of simultaneous active particles."
                   value={state.emitter.particleAmount}
                   min={10}
                   max={1000}
@@ -1521,6 +1666,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-rate"
                   label="Emission Rate"
+                  guide="Emission Rate | Continuous particles spawned per second (0 for burst-only)."
                   value={state.emitter.emissionRate}
                   min={0}
                   max={200}
@@ -1536,12 +1682,14 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                     id="ss-burst-enabled"
                     label="Burst"
                     description="Emit synchronized particle bursts with optional repeat loop."
+                    guide="Burst | Enables synchronized particle bursts per emission cycle."
                     value={state.emitter.burstEnabled}
                     onChange={(next) => setEmitter({ burstEnabled: next })}
                   />
                   <AmberSliderRow
                     id="ss-burst-loop"
                     label="Burst Loop"
+                    guide="Burst Loop | Number of times the burst repeats per cycle (1-999)."
                     value={state.emitter.burstLoop}
                     min={1}
                     max={999}
@@ -1553,6 +1701,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   <AmberSliderRow
                     id="ss-burst"
                     label="Burst Count"
+                    guide="Burst Count | Number of particles emitted together in each burst."
                     value={state.emitter.burstCount}
                     min={0}
                     max={160}
@@ -1566,6 +1715,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-pulse"
                   label="Pulse Interval"
+                  guide="Pulse Interval | Time delay in seconds between pulsed bursts."
                   value={state.emitter.pulseInterval}
                   min={0}
                   max={5}
@@ -1577,6 +1727,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-lifetime"
                   label="Lifetime"
+                  guide="Lifetime | How many seconds each particle lives before expiring."
                   value={state.emitter.lifetime}
                   min={0.2}
                   max={6}
@@ -1588,6 +1739,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-init-size"
                   label="Initial Size"
+                  guide="Initial Size | Starting radius/scale of each particle at spawn."
                   value={state.emitter.initialSize}
                   min={0.08}
                   max={2.0}
@@ -1599,6 +1751,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-end-size"
                   label="End Size"
+                  guide="End Size | Ending radius/scale each particle interpolates to at death."
                   value={state.emitter.endSize}
                   min={0.04}
                   max={2.0}
@@ -1610,6 +1763,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-init-rot"
                   label="Initial Rotation"
+                  guide="Initial Rotation | Starting spin angle in degrees when particle rotation is enabled."
                   value={state.emitter.initialRotation}
                   min={-360}
                   max={360}
@@ -1622,6 +1776,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-end-rot"
                   label="End Rotation"
+                  guide="End Rotation | Ending spin angle in degrees at the end of a particle's life."
                   value={state.emitter.endRotation}
                   min={-360}
                   max={360}
@@ -1634,6 +1789,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-jitter"
                   label="Jitter"
+                  guide="Jitter | Random positional shake applied to particles each frame."
                   value={state.emitter.jitter}
                   min={0}
                   max={5}
@@ -1644,6 +1800,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-fade-in"
                   label="Fade In"
+                  guide="Fade In | Fraction of particle lifetime used to fade smoothly from invisible."
                   value={state.emitter.fadeIn}
                   min={0}
                   max={1}
@@ -1653,6 +1810,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-fade-out"
                   label="Fade Out"
+                  guide="Fade Out | Fraction of particle lifetime used to fade smoothly out before death."
                   value={state.emitter.fadeOut}
                   min={0}
                   max={1}
@@ -1665,14 +1823,12 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
 
           {state.activeTab === 'fluid' && (
             <>
-              <section
-                className="space-y-3"
-                data-guide="Liquid Metaball & Goo | Adjusts surface viscosity, tension blending, metaball radius, opacity, Fresnel rim glow, and core emissive intensity."
-              >
+              <section className="space-y-3">
                 <h3 className="text-xs font-semibold text-slate-100">Liquid Metaball & Goo</h3>
                 <AmberSliderRow
                   id="ss-viscosity"
                   label="Viscosity (Goo)"
+                  guide="Viscosity (Goo) | Higher values make liquid goo thicker and sharpen droplet edges."
                   value={state.fluid.viscosity}
                   min={0.1}
                   max={5.0}
@@ -1683,6 +1839,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-tension"
                   label="Surface Tension"
+                  guide="Surface Tension | Adjusts the metaball merge threshold between nearby droplets."
                   value={state.fluid.surfaceTension}
                   min={0.1}
                   max={1.5}
@@ -1693,6 +1850,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-radius"
                   label="Metaball Radius"
+                  guide="Metaball Radius | Controls the screen-space blending radius of each liquid droplet."
                   value={state.fluid.metaballRadius}
                   min={0.2}
                   max={1.8}
@@ -1703,6 +1861,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-opacity"
                   label="Goo Opacity"
+                  guide="Goo Opacity | Blends between translucent water/mist and thick opaque goo."
                   value={state.fluid.gooOpacity}
                   min={0.15}
                   max={1.0}
@@ -1712,6 +1871,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-rim"
                   label="Fresnel Rim Glow"
+                  guide="Fresnel Rim Glow | Boosts bright specular rim highlights around goo edges."
                   value={state.fluid.rimGlow}
                   min={0}
                   max={3.0}
@@ -1722,6 +1882,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-emissive"
                   label="Emissive Core"
+                  guide="Emissive Core | Controls self-lit plasma or magic brightness inside the liquid."
                   value={state.fluid.emissive}
                   min={0}
                   max={2.5}
@@ -1731,14 +1892,12 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 />
               </section>
 
-              <section
-                className="space-y-3 pt-3 border-t border-white/10"
-                data-guide="Stylized Distortion | Adds chromatic glitch shifts or voxelized pixelation to the liquid goo pass."
-              >
+              <section className="space-y-3 pt-3 border-t border-white/10">
                 <h3 className="text-xs font-semibold text-slate-100">Stylized Distortion</h3>
                 <AmberSliderRow
                   id="ss-glitch"
                   label="Glitch Shift"
+                  guide="Glitch Shift | Adds horizontal digital scanline slicing over the liquid output."
                   value={state.fluid.glitchAmount}
                   min={0}
                   max={1.0}
@@ -1748,6 +1907,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-pixelate"
                   label="Pixelate Goo"
+                  guide="Pixelate Goo | Applies a screen-space pixel filter over the liquid goo (0 = smooth)."
                   value={state.fluid.pixelate}
                   min={0}
                   max={4.0}
@@ -1789,10 +1949,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               </section>
 
               {/* Flow Type [cage] ABOVE Flow Velocity */}
-              <section
-                className="space-y-2 pt-3 border-t border-white/10"
-                data-guide="Flow Type [cage] | Root To Tail emits from bottom of mesh to top; Tail To Root emits from top of mesh to bottom."
-              >
+              <section className="space-y-2 pt-3 border-t border-white/10">
                 <h3 className="text-xs font-semibold text-slate-100">Flow Type [cage]</h3>
                 <div
                   role="group"
@@ -1801,11 +1958,18 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 >
                   {FLOW_TYPES.map((ft) => {
                     const active = state.emitter.flowType === ft.id;
+                    const ftGuide =
+                      ft.id === 'root_to_tail'
+                        ? 'Root To Tail | Starts emitting from the bottom of the mesh up to the top.'
+                        : ft.id === 'tail_to_root'
+                          ? 'Tail To Root | Starts emitting from the top of the mesh down to the bottom.'
+                          : 'Default Flow | Spawns evenly across the entire emitter cage volume.';
                     return (
                       <button
                         key={ft.id}
                         type="button"
                         aria-pressed={active}
+                        data-guide={ftGuide}
                         onClick={() => setEmitter({ flowType: ft.id })}
                         className={`py-1.5 px-1 text-[10.5px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
                           active
@@ -1820,14 +1984,12 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 </div>
               </section>
 
-              <section
-                className="space-y-3 pt-3 border-t border-white/10"
-                data-guide="Flow Velocity | Controls directional particle launch speed along the cage X, Y, and Z axes."
-              >
+              <section className="space-y-3 pt-3 border-t border-white/10">
                 <h3 className="text-xs font-semibold text-slate-100">Flow Velocity</h3>
                 <AmberSliderRow
                   id="ss-vel-x"
                   label="Flow X"
+                  guide="Flow X | Initial particle velocity along the cage X axis."
                   value={state.emitter.flowVelocity[0]}
                   min={-15}
                   max={15}
@@ -1844,6 +2006,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-vel-y"
                   label="Flow Y"
+                  guide="Flow Y | Initial particle velocity along the cage Y (vertical) axis."
                   value={state.emitter.flowVelocity[1]}
                   min={-15}
                   max={15}
@@ -1860,6 +2023,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-vel-z"
                   label="Flow Z"
+                  guide="Flow Z | Initial particle velocity along the cage Z (forward) axis."
                   value={state.emitter.flowVelocity[2]}
                   min={-15}
                   max={20}
@@ -1887,14 +2051,12 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 </div>
               </section>
 
-              <section
-                className="space-y-3 pt-3 border-t border-white/10"
-                data-guide="Field Forces | Fine-tune radial pull/burst, scatter, gravity, drag, segmented truncate, swirl vortex, and curl turbulence."
-              >
+              <section className="space-y-3 pt-3 border-t border-white/10">
                 <h3 className="text-xs font-semibold text-slate-100">Field Forces</h3>
                 <AmberSliderRow
                   id="ss-radial"
                   label="Radial Pull / Burst"
+                  guide="Radial Pull / Burst | Negative values suck particles inward; positive values push them outward."
                   value={state.emitter.radialVelocity}
                   min={-10}
                   max={10}
@@ -1906,6 +2068,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-spread"
                   label="Scatter Spread"
+                  guide="Scatter Spread | Random directional velocity dispersion added at spawn."
                   value={state.emitter.spread}
                   min={0}
                   max={8}
@@ -1917,6 +2080,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-gravity"
                   label="Gravity"
+                  guide="Gravity | Downward (negative) or buoyant upward (positive) vertical acceleration."
                   value={state.emitter.gravity}
                   min={-20}
                   max={10}
@@ -1928,6 +2092,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-drag"
                   label="Fluid Drag"
+                  guide="Fluid Drag | Air/liquid resistance that slows particle speed over time."
                   value={state.emitter.drag}
                   min={0}
                   max={6}
@@ -1966,6 +2131,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-swirl"
                   label="Swirl Vortex"
+                  guide="Swirl Vortex | Tangential spiral spin force around the emitter axis."
                   value={state.emitter.swirl}
                   min={-12}
                   max={12}
@@ -1977,6 +2143,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-turbulence"
                   label="Turbulence"
+                  guide="Turbulence | Organic swirling curl noise distorting particle paths."
                   value={state.emitter.turbulence}
                   min={0}
                   max={5}
@@ -1990,10 +2157,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           )}
 
           {state.activeTab === 'collision' && (
-            <section
-              className="space-y-4"
-              data-guide="Collision Physics | Controls block and entity hitbox collisions, splat pooling, bounce elasticity, and emitter origin location."
-            >
+            <section className="space-y-4">
               <div>
                 <h3 className="text-xs font-semibold text-slate-100">Collision Physics</h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
@@ -2007,6 +2171,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   id="ss-stop-hit"
                   label="Hitbox Interaction"
                   description="Enable collision detection against blocks and entity hitboxes."
+                  guide="Hitbox Interaction | Turns world collision detection on or off."
                   value={state.collision.stopOnCollision}
                   onChange={(v) =>
                     setCollision({
@@ -2024,6 +2189,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   id="ss-snap-ground"
                   label="Snap Emitter to Ground"
                   description="Locks emitter elevation flush to the floor plane."
+                  guide="Snap Emitter to Ground | Pins emitter spawn height flush with the floor surface."
                   value={state.collision.snapToGround}
                   onChange={(v) => setCollision({ snapToGround: v })}
                 />
@@ -2031,6 +2197,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   id="ss-collide-blocks"
                   label="Collide with Blocks"
                   description="Resolve impacts against world slabs and obstacle blocks."
+                  guide="Collide with Blocks | Enables impacts against floor slabs and obstacle blocks."
                   value={state.collision.collideWithBlocks}
                   onChange={(v) => {
                     const ent = state.collision.collideWithEntities;
@@ -2045,6 +2212,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   id="ss-collide-entities"
                   label="Collide with Entities"
                   description="Resolve impacts against active mob hitboxes."
+                  guide="Collide with Entities | Enables impacts against the active mob hitbox."
                   value={state.collision.collideWithEntities}
                   onChange={(v) => {
                     const blk = state.collision.collideWithBlocks;
@@ -2069,6 +2237,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                       <button
                         key={hb.id}
                         type="button"
+                        data-guide={`${hb.label} | ${hb.sub}.`}
                         onClick={() =>
                           setCollision({
                             hitboxBehavior: hb.id,
@@ -2099,6 +2268,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                       <button
                         key={ct.id}
                         type="button"
+                        data-guide={`Collide: ${ct.label} | Filters collision checks to ${ct.label.toLowerCase()}.`}
                         onClick={() => applyCollideTarget(ct.id)}
                         className={`px-2.5 py-1.5 text-center text-[11px] rounded border transition-colors cursor-pointer ${
                           active
@@ -2118,6 +2288,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-bounce"
                   label="Bounce Elasticity"
+                  guide="Bounce Elasticity | Fraction of speed preserved after bouncing off a collider."
                   value={state.collision.bounceFactor}
                   min={0}
                   max={1}
@@ -2127,6 +2298,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-pool-spread"
                   label="Pool Spread Multiplier"
+                  guide="Pool Spread Multiplier | Horizontal flattening scale when using Splat & Pool."
                   value={state.collision.poolSpread}
                   min={1}
                   max={3}
@@ -2137,20 +2309,21 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               </div>
 
               {/* Location parameters directly under Pool Spread Multiplier */}
-              <div
-                className="space-y-2.5 pt-3 border-t border-white/10"
-                data-guide="Location | Offsets the emitter origin coordinates (X, Y, Z) inside the 3D scene."
-              >
+              <div className="space-y-2.5 pt-3 border-t border-white/10">
                 <h4 className="text-xs font-semibold text-slate-100">Location</h4>
                 <div className="space-y-2">
                   {(
                     [
-                      { idx: 0, label: 'Location X', id: 'ss-loc-x' },
-                      { idx: 1, label: 'Location Y', id: 'ss-loc-y' },
-                      { idx: 2, label: 'Location Z', id: 'ss-loc-z' },
+                      { idx: 0, label: 'Location X', id: 'ss-loc-x', guide: 'Location X | Shifts the emitter origin left or right in the scene.' },
+                      { idx: 1, label: 'Location Y', id: 'ss-loc-y', guide: 'Location Y | Raises or lowers the emitter origin elevation.' },
+                      { idx: 2, label: 'Location Z', id: 'ss-loc-z', guide: 'Location Z | Moves the emitter origin forward or backward in the scene.' },
                     ] as const
-                  ).map(({ idx, label, id }) => (
-                    <div key={id} className="flex items-center justify-between gap-2">
+                  ).map(({ idx, label, id, guide }) => (
+                    <div
+                      key={id}
+                      data-guide={guide}
+                      className="flex items-center justify-between gap-2"
+                    >
                       <label htmlFor={id} className="text-xs font-medium text-slate-200">
                         {label}
                       </label>
@@ -2176,6 +2349,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 </div>
                 <button
                   type="button"
+                  data-guide="Reset Origin | Returns the emitter origin back to (0, 1.5, 0)."
                   onClick={() => onChangeState((p) => ({ ...p, origin: [0, 1.5, 0] }))}
                   className="w-full py-1.5 text-xs font-medium bg-[#121418] hover:bg-white/5 border border-white/10 rounded text-slate-300 cursor-pointer"
                 >
@@ -2186,11 +2360,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           )}
 
           {state.activeTab === 'events' && (
-            <section
-              className="space-y-4"
-              data-testid="sandstorm-chain-tree"
-              data-guide="Custom Events | Chain SFX, .particle.json bursts, Blockstorm .vfx.json, or Sandstorm FX across At Spawn, At Lifetime, At Collision, and At Death using Yes/No toggles."
-            >
+            <section className="space-y-4" data-testid="sandstorm-chain-tree">
               <input
                 ref={eventFileInputRef}
                 type="file"
@@ -2203,7 +2373,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   Custom Events & Chained Particles
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Chain from other VFX, Particle, or Sandstorm JSONs without replacing nested trees.
+                  Chain SFX and any Vanilla, Blockstorm VFX, or Sandstorm FX with Add Another.
                 </p>
               </div>
 
@@ -2218,11 +2388,14 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
 
               {TRIGGER_KINDS.map((kind) => {
                 const meta = TRIGGER_META[kind];
-                const sfxNode = findSlotNode(state.events, kind, 'sfx');
-                const partNode = findSlotNode(state.events, kind, 'particle');
-                const vfxNode = findSlotNode(state.events, kind, 'vfx');
-                const ssNode = findSlotNode(state.events, kind, 'sandstorm');
-                const lifeTriggerPoint = ssNode?.triggerPoint ?? partNode?.triggerPoint ?? vfxNode?.triggerPoint ?? sfxNode?.triggerPoint ?? 0.5;
+                const sfxNode = getSfxNode(state.events, kind);
+                const spawnNodes = state.events[kind].filter((n) => n.action !== 'playSfx');
+                const displayedSpawnRows: { nodeId: string; node?: SandstormTriggerNode }[] =
+                  spawnNodes.length > 0
+                    ? spawnNodes.map((n) => ({ nodeId: n.id, node: n }))
+                    : [{ nodeId: `ss-slot-${kind}-spawn-0`, node: undefined }];
+                const lifeTriggerPoint =
+                  spawnNodes[0]?.triggerPoint ?? sfxNode?.triggerPoint ?? 0.5;
 
                 return (
                   <div
@@ -2239,16 +2412,18 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                           <AmberYesNoSwitch
                             id={`ss-ev-${kind}-sfx`}
                             label={`${meta.label} Play SFX`}
+                            guide={`${meta.label} Play SFX | Enables audio playback when the ${meta.label} event fires.`}
                             value={Boolean(sfxNode?.enabled)}
                             compact
                             onChange={(v) =>
-                              upsertSlotNode(kind, 'sfx', { enabled: v, action: 'playSfx' })
+                              upsertSfxNode(kind, { enabled: v, action: 'playSfx' })
                             }
                           />
                           <span className="text-xs text-slate-200 truncate">Play SFX</span>
                         </div>
                         <button
                           type="button"
+                          data-guide={`${meta.label} Import SFX | Uploads a custom .wav, .ogg, or .mp3 audio file.`}
                           onClick={() => triggerEventImport(kind, 'audio')}
                           className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-amber-300 cursor-pointer shrink-0"
                         >
@@ -2265,8 +2440,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                               </span>
                               <button
                                 type="button"
+                                data-guide="Use Built-in SFX | Clears the imported audio file and reverts to a built-in sound."
                                 onClick={() =>
-                                  upsertSlotNode(kind, 'sfx', {
+                                  upsertSfxNode(kind, {
                                     sourceType: 'builtin',
                                     sfxPreset: 'whoosh',
                                     audioDataUrl: null,
@@ -2281,9 +2457,10 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                           ) : (
                             <select
                               aria-label={`${meta.label} SFX preset`}
+                              data-guide={`${meta.label} SFX Sound | Selects which built-in sound effect plays on trigger.`}
                               value={sfxNode.sfxPreset || 'whoosh'}
                               onChange={(e) =>
-                                upsertSlotNode(kind, 'sfx', {
+                                upsertSfxNode(kind, {
                                   enabled: true,
                                   sourceType: 'builtin',
                                   sfxPreset: e.target.value,
@@ -2303,222 +2480,158 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                       )}
                     </div>
 
-                    {/* Spawn Particle (.particle.json) */}
-                    <div className="space-y-1.5 pt-1 border-t border-white/5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <AmberYesNoSwitch
-                            id={`ss-ev-${kind}-particle`}
-                            label={`${meta.label} Spawn Particle`}
-                            value={Boolean(partNode?.enabled)}
-                            compact
-                            onChange={(v) =>
-                              upsertSlotNode(kind, 'particle', {
-                                enabled: v,
-                                action: 'spawnParticle',
-                                sourceType: 'particle',
-                              })
-                            }
-                          />
-                          <span className="text-xs text-slate-200 truncate">Spawn Particle</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => triggerEventImport(kind, 'particle')}
-                          className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-amber-300 cursor-pointer shrink-0"
-                        >
-                          <Upload className="w-3 h-3" aria-hidden="true" />
-                          <span>Import</span>
-                        </button>
-                      </div>
-                      {partNode?.enabled && (
-                        <div className="pl-2 flex items-center justify-between gap-2">
-                          <select
-                            aria-label={`${meta.label} particle preset`}
-                            value={partNode.importedIdentifier || partNode.name}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const libCfg = particleLibrary[val];
-                              upsertSlotNode(kind, 'particle', {
-                                enabled: true,
-                                sourceType: 'particle',
-                                importedIdentifier: libCfg ? libCfg.identifier : val,
-                                importedConfig: libCfg ?? undefined,
-                                name: val,
-                              });
-                            }}
-                            className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
-                          >
-                            {importedParticleIds.length > 0 && (
-                              <optgroup label="Imported / Saved Particles">
-                                {importedParticleIds.map((id) => (
-                                  <option key={id} value={id}>
-                                    {id}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            )}
-                            <optgroup label="Vanilla Presets">
-                              {FLOW_PRESETS.filter((fp) => fp !== 'Custom').map((fp) => (
-                                <option key={fp} value={fp}>
-                                  {fp}
-                                </option>
-                              ))}
-                            </optgroup>
-                          </select>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Spawn Blockstorm Particle (.vfx.json) */}
-                    <div className="space-y-1.5 pt-1 border-t border-white/5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <AmberYesNoSwitch
-                            id={`ss-ev-${kind}-vfx`}
-                            label={`${meta.label} Spawn Blockstorm VFX`}
-                            value={Boolean(vfxNode?.enabled)}
-                            compact
-                            onChange={(v) =>
-                              upsertSlotNode(kind, 'vfx', {
-                                enabled: v,
-                                action: 'spawnParticle',
-                                sourceType: 'vfx',
-                              })
-                            }
-                          />
-                          <span className="text-xs text-slate-200 truncate">
-                            Spawn Blockstorm VFX
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => triggerEventImport(kind, 'vfx')}
-                          className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-cyan-300 cursor-pointer shrink-0"
-                        >
-                          <Upload className="w-3 h-3" aria-hidden="true" />
-                          <span>Import</span>
-                        </button>
-                      </div>
-                      {vfxNode?.enabled && (
-                        <div className="pl-2 flex items-center justify-between gap-2">
-                          <select
-                            aria-label={`${meta.label} Blockstorm VFX`}
-                            value={vfxNode.importedIdentifier || vfxNode.name}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const libVfx = vfxLibrary[val];
-                              upsertSlotNode(kind, 'vfx', {
-                                enabled: true,
-                                sourceType: 'vfx',
-                                importedIdentifier: libVfx ? libVfx.identifier : val,
-                                importedConfig: libVfx ?? undefined,
-                                name: val,
-                              });
-                            }}
-                            className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
-                          >
-                            {importedVfxIds.length > 0 && (
-                              <optgroup label="Imported / Saved VFX">
-                                {importedVfxIds.map((id) => (
-                                  <option key={id} value={id}>
-                                    {id}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            )}
-                            <optgroup label="Blockstorm VFX Presets">
-                              {VFX_PRESETS.map((vp) => (
-                                <option key={vp} value={vp}>
-                                  {vp}
-                                </option>
-                              ))}
-                            </optgroup>
-                          </select>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Chain Sandstorm FX (.sandstorm.json) */}
-                    <div className="space-y-1.5 pt-1 border-t border-white/5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <AmberYesNoSwitch
-                            id={`ss-ev-${kind}-sandstorm`}
-                            label={`${meta.label} Chain Sandstorm FX`}
-                            value={Boolean(ssNode?.enabled)}
-                            compact
-                            onChange={(v) =>
-                              upsertSlotNode(kind, 'sandstorm', {
-                                enabled: v,
-                                action: 'evolve',
-                              })
-                            }
-                          />
-                          <span className="text-xs text-slate-200 truncate">
-                            Chain Sandstorm FX
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => triggerEventImport(kind, 'sandstorm')}
-                          className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-amber-300 cursor-pointer shrink-0"
-                        >
-                          <Upload className="w-3 h-3" aria-hidden="true" />
-                          <span>Import</span>
-                        </button>
-                      </div>
-                      {ssNode?.enabled && (
-                        <div className="pl-2 flex items-center justify-between gap-2">
-                          {ssNode.sourceType === 'imported' && ssNode.importedIdentifier ? (
-                            <>
-                              <span className="text-[11px] font-mono text-amber-300 truncate">
-                                JSON: {ssNode.importedIdentifier}
-                              </span>
+                    {/* Globalized Spawn VFX rows */}
+                    {displayedSpawnRows.map(({ nodeId, node }, rowIdx) => (
+                      <div key={nodeId} className="space-y-1.5 pt-1.5 border-t border-white/5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <AmberYesNoSwitch
+                              id={`ss-ev-${kind}-spawn-${rowIdx}`}
+                              label={`${meta.label} Spawn VFX ${rowIdx + 1}`}
+                              guide={`${meta.label} Spawn VFX | Toggles this chained particle, Blockstorm VFX, or Sandstorm FX.`}
+                              value={Boolean(node?.enabled)}
+                              compact
+                              onChange={(v) =>
+                                upsertSpawnVfxNode(kind, nodeId, { enabled: v })
+                              }
+                            />
+                            <span className="text-xs text-slate-200 truncate">Spawn VFX</span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              data-guide={`${meta.label} Import VFX | Imports any .particle.json, .vfx.json, or .sandstorm.json file into this slot.`}
+                              onClick={() => triggerEventImport(kind, 'any_vfx', nodeId)}
+                              className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-amber-300 cursor-pointer shrink-0"
+                            >
+                              <Upload className="w-3 h-3" aria-hidden="true" />
+                              <span>Import</span>
+                            </button>
+                            {displayedSpawnRows.length > 1 && node && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  upsertSlotNode(kind, 'sandstorm', {
-                                    sourceType: 'builtin',
-                                    preset: 'Sparkle',
-                                    importedIdentifier: undefined,
-                                    importedConfig: undefined,
-                                  })
-                                }
-                                className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                                aria-label={`Remove Spawn VFX ${rowIdx + 1}`}
+                                data-guide="Remove Spawn VFX | Deletes this chained Spawn VFX row from the event."
+                                onClick={() => removeSpawnVfxRow(kind, nodeId)}
+                                className="p-1 bg-[#1b2029] hover:bg-rose-500/20 border border-white/10 rounded text-slate-400 hover:text-rose-300 cursor-pointer"
                               >
-                                Use Preset
+                                <Trash2 className="w-3 h-3" aria-hidden="true" />
                               </button>
-                            </>
-                          ) : (
-                            <select
-                              aria-label={`${meta.label} Sandstorm preset`}
-                              value={ssNode.preset}
-                              onChange={(e) =>
-                                upsertSlotNode(kind, 'sandstorm', {
-                                  enabled: true,
-                                  sourceType: 'builtin',
-                                  preset: e.target.value as SandstormCorePresetName,
-                                })
-                              }
-                              className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
-                            >
-                              {SANDSTORM_CORE_PRESETS.map((cp) => (
-                                <option key={cp} value={cp}>
-                                  {cp}
-                                </option>
-                              ))}
-                            </select>
-                          )}
+                            )}
+                          </div>
                         </div>
-                      )}
-                    </div>
+
+                        {node?.enabled && (
+                          <div className="pl-2 flex items-center justify-between gap-2">
+                            {node.sourceType === 'imported' && node.importedIdentifier ? (
+                              <>
+                                <span className="text-[11px] font-mono text-amber-300 truncate">
+                                  JSON: {node.importedIdentifier}
+                                </span>
+                                <button
+                                  type="button"
+                                  data-guide="Use Preset | Switches this imported Sandstorm JSON back to a built-in preset dropdown."
+                                  onClick={() =>
+                                    upsertSpawnVfxNode(kind, nodeId, {
+                                      sourceType: 'builtin',
+                                      action: 'evolve',
+                                      preset: 'Sparkle',
+                                      name: 'Sparkle',
+                                      importedIdentifier: undefined,
+                                      importedConfig: undefined,
+                                    })
+                                  }
+                                  className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                                >
+                                  Use Preset
+                                </button>
+                              </>
+                            ) : (
+                              <select
+                                aria-label={`${meta.label} Spawn VFX ${rowIdx + 1} target`}
+                                data-guide={`${meta.label} VFX Target | Pick a Sandstorm FX, Blockstorm VFX, Vanilla particle, or imported JSON to fire.`}
+                                value={getUnifiedNodeValue(node)}
+                                onChange={(e) =>
+                                  applyUnifiedNodeValue(kind, nodeId, e.target.value)
+                                }
+                                className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
+                              >
+                                {(importedVfxIds.length > 0 ||
+                                  importedParticleIds.length > 0 ||
+                                  Boolean(node.importedIdentifier && node.importedConfig)) && (
+                                  <optgroup label="Imported / Saved">
+                                    {Boolean(node.importedIdentifier && node.importedConfig) &&
+                                      node.sourceType === 'vfx' &&
+                                      !importedVfxIds.includes(node.importedIdentifier!) && (
+                                        <option value={`libvfx:${node.importedIdentifier}`}>
+                                          [VFX] {node.importedIdentifier}
+                                        </option>
+                                      )}
+                                    {Boolean(node.importedIdentifier && node.importedConfig) &&
+                                      node.sourceType === 'particle' &&
+                                      !importedParticleIds.includes(node.importedIdentifier!) && (
+                                        <option value={`libpt:${node.importedIdentifier}`}>
+                                          [Particle] {node.importedIdentifier}
+                                        </option>
+                                      )}
+                                    {importedVfxIds.map((id) => (
+                                      <option key={`libvfx:${id}`} value={`libvfx:${id}`}>
+                                        [VFX] {id}
+                                      </option>
+                                    ))}
+                                    {importedParticleIds.map((id) => (
+                                      <option key={`libpt:${id}`} value={`libpt:${id}`}>
+                                        [Particle] {id}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                <optgroup label="Sandstorm Core Presets">
+                                  {SANDSTORM_CORE_PRESETS.map((cp) => (
+                                    <option key={`ss:${cp}`} value={`ss:${cp}`}>
+                                      {cp}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label="Blockstorm VFX Presets">
+                                  {VFX_PRESETS.map((vp) => (
+                                    <option key={`vfx:${vp}`} value={`vfx:${vp}`}>
+                                      {vp}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label="Vanilla Particle Presets">
+                                  {FLOW_PRESETS.filter((fp) => fp !== 'Custom').map((fp) => (
+                                    <option key={`pt:${fp}`} value={`pt:${fp}`}>
+                                      {fp}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </select>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+
+                    {/* Add Another button beneath Spawn VFX rows */}
+                    <button
+                      type="button"
+                      data-testid={`ss-add-another-${kind}`}
+                      data-guide={`Add Another (${meta.label}) | Appends another Spawn VFX / Import slot to fire at ${meta.label}.`}
+                      onClick={() => addSpawnVfxRow(kind)}
+                      className="w-full mt-1 py-1 px-2 flex items-center justify-center gap-1 rounded bg-[#171a20] hover:bg-amber-500/15 border border-dashed border-white/15 hover:border-amber-400/50 text-[10.5px] font-semibold text-amber-200 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3 text-amber-400" aria-hidden="true" />
+                      <span>Add Another</span>
+                    </button>
 
                     {kind === 'atLifetime' && (
                       <div className="pt-1.5 border-t border-white/5">
                         <AmberSliderRow
                           id="ss-lifetime-trigger-pt"
                           label="Trigger Point"
+                          guide="Trigger Point | Percentage of parent particle lifetime when At Lifetime events fire."
                           value={Math.round(lifeTriggerPoint * 100)}
                           min={5}
                           max={95}
@@ -2549,6 +2662,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               <div className="rounded-md bg-[#121418] border border-white/10">
                 <button
                   type="button"
+                  data-guide="Nested Chain Nodes | Opens the multi-stage trigger tree (used by presets like Nuke Star Chain)."
                   onClick={() => setChainTreeOpen((prev) => !prev)}
                   className="w-full flex items-center justify-between px-3 py-2 text-[11px] font-semibold text-slate-200 hover:text-white cursor-pointer"
                 >
@@ -2606,16 +2720,14 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               </div>
 
               {/* Advanced Events */}
-              <div
-                className="space-y-3 pt-3 border-t border-white/10"
-                data-guide="Advanced Events | Expire particles on first contact or fire collision events after a specific bounce count."
-              >
+              <div className="space-y-3 pt-3 border-t border-white/10">
                 <h3 className="text-xs font-semibold text-slate-100">Advanced Events</h3>
                 <div className="bg-[#121418] border border-white/10 rounded-md px-3">
                   <AmberYesNoSwitch
                     id="ss-expire-on-contact"
                     label="Expire On Contact"
                     description="Immediately kill particles upon first block or entity collision."
+                    guide="Expire On Contact | Immediately expires particles upon touching a block or mob hitbox."
                     value={advanced.expireOnContact}
                     onChange={(v) =>
                       onChangeState((p) => ({
@@ -2634,6 +2746,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                 <AmberSliderRow
                   id="ss-trigger-bounce-count"
                   label="Trigger On Bounce Count"
+                  guide="Trigger On Bounce Count | Fires At Collision events only on the Nth bounce (0 = every hit)."
                   value={advanced.triggerOnBounceCount}
                   min={0}
                   max={10}

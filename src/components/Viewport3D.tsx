@@ -40,7 +40,7 @@ import {
   renderBuiltinSpriteSheetCanvas,
   renderBuiltinTextureCanvas,
 } from '../utils/proceduralTextures';
-import { EditorMode, VfxProjectState, VfxSpawnTarget } from '../types/vfx';
+import { EditorMode, VFX_PRESETS, VfxPresetName, VfxProjectState, VfxSpawnTarget } from '../types/vfx';
 import { SandstormProjectState } from '../types/sandstorm';
 import {
   createDefaultCustomMesh,
@@ -48,8 +48,10 @@ import {
   updateCustomMeshHandleFree3D,
 } from '../engine/sandstormPresets';
 import { resolveChainedVfxState } from '../engine/vfxImport';
+import { applyVfxPreset, createInitialVfxState } from '../engine/vfxPresets';
 import { VfxViewportController, VfxEventCallbacks } from './VfxViewportController';
 import { SandstormViewportController } from './SandstormViewportController';
+import { VfxPixelFilterPass, computeVfxPixelateDensity } from './VfxPixelFilterPass';
 import { soundSynth } from '../utils/soundSynth';
 import { computeViewportHelperVisibility } from '../utils/viewportVisibility';
 
@@ -1229,6 +1231,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const sandstormController = new SandstormViewportController(scene, isSoftwareGl);
     sandstormControllerRef.current = sandstormController;
 
+    // Screen-Space VFX Pixel Filter Overlay Pass (pixelates over VFX only, keeping world sharp)
+    const vfxPixelFilterPass = new VfxPixelFilterPass();
+
     const MAX_CHAINED_VFX_SLOTS = 6;
     const MAX_VFX_CHAIN_DEPTH = 4;
     interface ChainedVfxSlot {
@@ -1350,6 +1355,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           Math.max(96, Math.floor(h * bloomScale))
         );
       }
+      vfxPixelFilterPass.resize(w, h, renderer.getPixelRatio());
     };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
@@ -1451,10 +1457,46 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         if (renderer.getContext().isContextLost()) {
           return;
         }
+        const useVfxPixelFilter = isVfxMode && curVfx.shader.pixelMode === 'pixelated';
         const wantBloom = Boolean(
-          composer && bloomPass && isVfxMode && curVfx.shader.bloomEnabled && !curVfx.shader.noGlow
+          isVfxMode && curVfx.shader.bloomEnabled && !curVfx.shader.noGlow
         );
-        if (wantBloom && composer && bloomPass) {
+        const vfxBloomStrength = wantBloom
+          ? curVfx.shader.bloomStrength *
+            Math.min(2.0, Math.max(0.2, curVfx.shader.glowRange / 2.0))
+          : 0;
+        if (useVfxPixelFilter) {
+          const prevRootVis = vfxController.rootGroup.visible;
+          const prevSlotVis = chainedSlots.map((s) => s.ctrl.rootGroup.visible);
+          const vfxGroups: THREE.Object3D[] = [vfxController.rootGroup];
+          vfxController.rootGroup.visible = false;
+          for (const s of chainedSlots) {
+            vfxGroups.push(s.ctrl.rootGroup);
+            s.ctrl.rootGroup.visible = false;
+          }
+          renderer.render(scene, defaultCamera);
+          vfxController.rootGroup.visible = prevRootVis;
+          chainedSlots.forEach((s, idx) => {
+            s.ctrl.rootGroup.visible = prevSlotVis[idx];
+          });
+          vfxPixelFilterPass.renderPixelatedOverlay(
+            renderer,
+            scene,
+            defaultCamera,
+            vfxGroups,
+            [
+              floorMesh,
+              obstaclesGroup,
+              hollow4Group,
+              hollow8Group,
+              steveGroup,
+              wardenGroup,
+              endermanGroup,
+            ],
+            computeVfxPixelateDensity(curVfx.shader.pixelMode, curVfx.shader.pixelResolution),
+            vfxBloomStrength
+          );
+        } else if (wantBloom && composer && bloomPass) {
           bloomPass.enabled = true;
           bloomPass.strength = curVfx.shader.bloomStrength * Math.min(2.0, Math.max(0.2, curVfx.shader.glowRange / 2.0));
           bloomPass.radius = Math.min(1.5, Math.max(0.1, 0.42 * (curVfx.shader.glowRange / 2.0)));
@@ -1497,7 +1539,51 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           renderer.setScissor(px, py, pw, ph);
           renderer.setViewport(px, py, pw, ph);
           orb.update();
-          renderer.render(scene, cam);
+          const useVfxPixelFilter = isVfxMode && curVfx.shader.pixelMode === 'pixelated';
+          if (useVfxPixelFilter) {
+            const prevRootVis = vfxController.rootGroup.visible;
+            const prevSlotVis = chainedSlots.map((s) => s.ctrl.rootGroup.visible);
+            const vfxGroups: THREE.Object3D[] = [vfxController.rootGroup];
+            vfxController.rootGroup.visible = false;
+            for (const s of chainedSlots) {
+              vfxGroups.push(s.ctrl.rootGroup);
+              s.ctrl.rootGroup.visible = false;
+            }
+            renderer.render(scene, cam);
+            vfxController.rootGroup.visible = prevRootVis;
+            chainedSlots.forEach((s, idx) => {
+              s.ctrl.rootGroup.visible = prevSlotVis[idx];
+            });
+            const pr = renderer.getPixelRatio();
+            vfxPixelFilterPass.renderPixelatedOverlay(
+              renderer,
+              scene,
+              cam,
+              vfxGroups,
+              [
+                floorMesh,
+                obstaclesGroup,
+                hollow4Group,
+                hollow8Group,
+                steveGroup,
+                wardenGroup,
+                endermanGroup,
+              ],
+              computeVfxPixelateDensity(curVfx.shader.pixelMode, curVfx.shader.pixelResolution),
+              curVfx.shader.bloomEnabled && !curVfx.shader.noGlow
+                ? curVfx.shader.bloomStrength *
+                    Math.min(2.0, Math.max(0.2, curVfx.shader.glowRange / 2.0))
+                : 0,
+              {
+                x: Math.floor(px * pr),
+                y: Math.floor(py * pr),
+                w: Math.max(64, Math.floor(pw * pr)),
+                h: Math.max(64, Math.floor(ph * pr)),
+              }
+            );
+          } else {
+            renderer.render(scene, cam);
+          }
           if (editorModeRef.current === 'sandstorm') {
             sandstormController.renderLiquidOverlay(renderer, cam);
           }
@@ -1578,256 +1664,262 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }
 
       // Step Blockstorm Shader VFX Controller when active
-      vfxController.rootGroup.visible = isVfxMode;
-      if (!isVfxMode) {
-        for (const slot of chainedSlots) {
-          if (slot.ctrl.rootGroup.visible) {
-            slot.ctrl.rootGroup.visible = false;
+      // Shared chained VFX & Vanilla burst helpers (used by BOTH Blockstorm VFX and Sandstorm modes)
+      const isSandstormMode = editorModeRef.current === 'sandstorm';
+      const allowChainedVfx = isVfxMode || isSandstormMode;
+
+      const playVfxSfx = (trigger: { playSfx: { enabled: boolean; presetId: string; dataUrl: string | null } }) => {
+        if (curVfx.muted || !trigger.playSfx.enabled) return;
+        if (trigger.playSfx.dataUrl) {
+          soundSynth.playDataUrl(trigger.playSfx.dataUrl);
+        } else {
+          soundSynth.playBuiltin(trigger.playSfx.presetId);
+        }
+      };
+
+      const spawnVfxParticle = (
+        bx: number,
+        by: number,
+        bz: number,
+        trigger: {
+          spawnParticle: {
+            enabled: boolean;
+            presetName: string;
+            importedConfig?: ParticleProjectState;
+          };
+        },
+        count: number
+      ) => {
+        if (!trigger.spawnParticle.enabled) return;
+        engineRef.current.spawnVfxBurstAt(
+          bx,
+          by,
+          bz,
+          cur,
+          trigger.spawnParticle.presetName,
+          trigger.spawnParticle.importedConfig,
+          count,
+          undefined,
+          libraryRef.current
+        );
+      };
+
+      const spawnChainedVfx = (
+        slotKey: string,
+        depth: number,
+        sx: number,
+        sy: number,
+        sz: number,
+        target: VfxSpawnTarget | undefined,
+        isImpact: boolean,
+        impactKey?: string
+      ) => {
+        if (depth >= MAX_VFX_CHAIN_DEPTH) return;
+        if (isImpact && impactKey && spawnedImpactKeys.has(impactKey)) {
+          return;
+        }
+        const resolved = resolveChainedVfxState(target, vfxLibraryRef.current);
+        if (!resolved) return;
+
+        if (isImpact && chainedSlots.some((s) => s.active && s.slotKey === slotKey)) {
+          return;
+        }
+        if (isImpact && impactKey) {
+          if (spawnedImpactKeys.size >= 64) {
+            const oldest = spawnedImpactKeys.values().next().value;
+            if (oldest !== undefined) spawnedImpactKeys.delete(oldest);
+          }
+          spawnedImpactKeys.add(impactKey);
+        }
+
+        let slot = chainedSlots.find((s) => !s.active);
+        if (!slot) {
+          if (chainedSlots.length < MAX_CHAINED_VFX_SLOTS) {
+            const ctrl = new VfxViewportController(scene);
+            slot = {
+              id: nextChainSlotId++,
+              slotKey,
+              active: false,
+              depth,
+              vfx: resolved,
+              ctrl,
+            };
+            chainedSlots.push(slot);
+          } else {
+            slot = chainedSlots[0];
           }
         }
-      }
-      if (isVfxMode) {
-        const playVfxSfx = (trigger: { playSfx: { enabled: boolean; presetId: string; dataUrl: string | null } }) => {
-          if (curVfx.muted || !trigger.playSfx.enabled) return;
-          if (trigger.playSfx.dataUrl) {
-            soundSynth.playDataUrl(trigger.playSfx.dataUrl);
-          } else {
-            soundSynth.playBuiltin(trigger.playSfx.presetId);
-          }
-        };
 
-        const spawnVfxParticle = (
-          bx: number,
-          by: number,
-          bz: number,
-          trigger: {
-            spawnParticle: {
-              enabled: boolean;
-              presetName: string;
-              importedConfig?: ParticleProjectState;
-            };
+        slot.slotKey = slotKey;
+        slot.active = true;
+        slot.depth = depth;
+        slot.vfx = {
+          ...resolved,
+          directional: {
+            ...resolved.directional,
+            offsetX: sx,
+            offsetY: sy,
+            offsetZ: sz,
           },
-          count: number
-        ) => {
-          if (!trigger.spawnParticle.enabled) return;
+          collision: isImpact
+            ? { ...resolved.collision, snapToGround: false }
+            : resolved.collision,
+        };
+        slot.ctrl.resetCycle();
+        slot.ctrl.rootGroup.visible = true;
+      };
+
+      const makeVfxCallbacks = (
+        ownerTag: string,
+        depth: number,
+        ctrl: VfxViewportController
+      ): VfxEventCallbacks => ({
+        onStart: (v) => {
+          const hasVfx = Boolean(v.events.atStart.spawnVfx?.enabled);
+          if (v.events.atStart.playSfx.enabled || v.events.atStart.spawnParticle.enabled || hasVfx) {
+            const targetLabel = hasVfx
+              ? v.events.atStart.spawnVfx?.importedIdentifier || v.events.atStart.spawnVfx?.presetName
+              : v.events.atStart.spawnParticle.enabled
+                ? v.events.atStart.spawnParticle.importedIdentifier ||
+                  v.events.atStart.spawnParticle.presetName
+                : v.events.atStart.playSfx.name;
+            onVfxEventRef.current(`At Start -> ${targetLabel}`);
+            playVfxSfx(v.events.atStart);
+            spawnVfxParticle(
+              v.directional.offsetX,
+              v.directional.offsetY,
+              v.directional.offsetZ,
+              v.events.atStart,
+              8
+            );
+            if (hasVfx) {
+              spawnChainedVfx(
+                `${ownerTag}:atStart`,
+                depth + 1,
+                v.directional.offsetX,
+                v.directional.offsetY,
+                v.directional.offsetZ,
+                v.events.atStart.spawnVfx,
+                false
+              );
+            }
+          }
+        },
+        onImpact: (ix, iy, iz, kind, v) => {
+          const hasVfx = Boolean(v.events.atImpact.spawnVfx?.enabled);
+          const impactKey = `${ownerTag}:atImpact#${ctrl.getCycleId()}`;
+          const shouldSpawnVfx = hasVfx && !spawnedImpactKeys.has(impactKey);
+          if (v.events.atImpact.playSfx.enabled || v.events.atImpact.spawnParticle.enabled || shouldSpawnVfx) {
+            const targetLabel = shouldSpawnVfx
+              ? v.events.atImpact.spawnVfx?.importedIdentifier || v.events.atImpact.spawnVfx?.presetName
+              : v.events.atImpact.spawnParticle.enabled
+                ? v.events.atImpact.spawnParticle.importedIdentifier ||
+                  v.events.atImpact.spawnParticle.presetName
+                : v.events.atImpact.playSfx.name;
+            onVfxEventRef.current(`At Impact (${kind}) -> ${targetLabel}`);
+            playVfxSfx(v.events.atImpact);
+            spawnVfxParticle(ix, iy, iz, v.events.atImpact, 12);
+            if (shouldSpawnVfx) {
+              spawnChainedVfx(
+                `${ownerTag}:atImpact`,
+                depth + 1,
+                ix,
+                iy,
+                iz,
+                v.events.atImpact.spawnVfx,
+                true,
+                impactKey
+              );
+            }
+          }
+        },
+        onPeak: (px, py, pz, v) => {
+          const hasVfx = Boolean(v.events.atPeak.spawnVfx?.enabled);
+          if (v.events.atPeak.playSfx.enabled || v.events.atPeak.spawnParticle.enabled || hasVfx) {
+            const targetLabel = hasVfx
+              ? v.events.atPeak.spawnVfx?.importedIdentifier || v.events.atPeak.spawnVfx?.presetName
+              : v.events.atPeak.spawnParticle.enabled
+                ? v.events.atPeak.spawnParticle.importedIdentifier ||
+                  v.events.atPeak.spawnParticle.presetName
+                : v.events.atPeak.playSfx.name;
+            onVfxEventRef.current(`At Peak -> ${targetLabel}`);
+            playVfxSfx(v.events.atPeak);
+            spawnVfxParticle(px, py, pz, v.events.atPeak, 14);
+            if (hasVfx) {
+              spawnChainedVfx(
+                `${ownerTag}:atPeak`,
+                depth + 1,
+                px,
+                py,
+                pz,
+                v.events.atPeak.spawnVfx,
+                false
+              );
+            }
+          }
+        },
+        onEnd: (v) => {
+          const hasVfx = Boolean(v.events.atEnd.spawnVfx?.enabled);
+          if (v.events.atEnd.playSfx.enabled || v.events.atEnd.spawnParticle.enabled || hasVfx) {
+            const targetLabel = hasVfx
+              ? v.events.atEnd.spawnVfx?.importedIdentifier || v.events.atEnd.spawnVfx?.presetName
+              : v.events.atEnd.spawnParticle.enabled
+                ? v.events.atEnd.spawnParticle.importedIdentifier ||
+                  v.events.atEnd.spawnParticle.presetName
+                : v.events.atEnd.playSfx.name;
+            onVfxEventRef.current(`At End -> ${targetLabel}`);
+            playVfxSfx(v.events.atEnd);
+            const ex = ctrl.currentOrigin.x;
+            const ey = ctrl.currentOrigin.y;
+            const ez = ctrl.currentOrigin.z;
+            spawnVfxParticle(ex, ey, ez, v.events.atEnd, 10);
+            if (hasVfx) {
+              spawnChainedVfx(
+                `${ownerTag}:atEnd`,
+                depth + 1,
+                ex,
+                ey,
+                ez,
+                v.events.atEnd.spawnVfx,
+                false
+              );
+            }
+          }
+        },
+        onCameraShake: (intensity) => {
+          shakeTrauma = Math.min(1.0, Math.max(shakeTrauma, intensity));
+        },
+        onSpawnVanillaAux: (ax, ay, az, presetName, count) => {
           engineRef.current.spawnVfxBurstAt(
-            bx,
-            by,
-            bz,
+            ax,
+            ay,
+            az,
             cur,
-            trigger.spawnParticle.presetName,
-            trigger.spawnParticle.importedConfig,
+            presetName,
+            undefined,
             count,
             undefined,
             libraryRef.current
           );
-        };
+        },
+      });
 
-        const spawnChainedVfx = (
-          slotKey: string,
-          depth: number,
-          sx: number,
-          sy: number,
-          sz: number,
-          target: VfxSpawnTarget | undefined,
-          isImpact: boolean,
-          impactKey?: string
-        ) => {
-          if (depth >= MAX_VFX_CHAIN_DEPTH) return;
-          if (isImpact && impactKey && spawnedImpactKeys.has(impactKey)) {
-            return;
+      vfxController.rootGroup.visible = isVfxMode;
+      if (!allowChainedVfx) {
+        for (const slot of chainedSlots) {
+          if (slot.active || slot.ctrl.rootGroup.visible) {
+            slot.active = false;
+            slot.ctrl.rootGroup.visible = false;
           }
-          const resolved = resolveChainedVfxState(target, vfxLibraryRef.current);
-          if (!resolved) return;
+        }
+      }
 
-          if (isImpact && chainedSlots.some((s) => s.active && s.slotKey === slotKey)) {
-            return;
-          }
-          if (isImpact && impactKey) {
-            if (spawnedImpactKeys.size >= 64) {
-              const oldest = spawnedImpactKeys.values().next().value;
-              if (oldest !== undefined) spawnedImpactKeys.delete(oldest);
-            }
-            spawnedImpactKeys.add(impactKey);
-          }
+      const totalVfxDt = isSoftwareGl ? Math.min(0.24, rawDt) : dt;
+      const subSteps = Math.max(1, Math.ceil(totalVfxDt / 0.05));
+      const subDt = totalVfxDt / subSteps;
 
-          let slot = chainedSlots.find((s) => !s.active);
-          if (!slot) {
-            if (chainedSlots.length < MAX_CHAINED_VFX_SLOTS) {
-              const ctrl = new VfxViewportController(scene);
-              slot = {
-                id: nextChainSlotId++,
-                slotKey,
-                active: false,
-                depth,
-                vfx: resolved,
-                ctrl,
-              };
-              chainedSlots.push(slot);
-            } else {
-              slot = chainedSlots[0];
-            }
-          }
-
-          slot.slotKey = slotKey;
-          slot.active = true;
-          slot.depth = depth;
-          slot.vfx = {
-            ...resolved,
-            directional: {
-              ...resolved.directional,
-              offsetX: sx,
-              offsetY: sy,
-              offsetZ: sz,
-            },
-            collision: isImpact
-              ? { ...resolved.collision, snapToGround: false }
-              : resolved.collision,
-          };
-          slot.ctrl.resetCycle();
-          slot.ctrl.rootGroup.visible = true;
-        };
-
-        const makeVfxCallbacks = (
-          ownerTag: string,
-          depth: number,
-          ctrl: VfxViewportController
-        ): VfxEventCallbacks => ({
-          onStart: (v) => {
-            const hasVfx = Boolean(v.events.atStart.spawnVfx?.enabled);
-            if (v.events.atStart.playSfx.enabled || v.events.atStart.spawnParticle.enabled || hasVfx) {
-              const targetLabel = hasVfx
-                ? v.events.atStart.spawnVfx?.importedIdentifier || v.events.atStart.spawnVfx?.presetName
-                : v.events.atStart.spawnParticle.enabled
-                  ? v.events.atStart.spawnParticle.importedIdentifier ||
-                    v.events.atStart.spawnParticle.presetName
-                  : v.events.atStart.playSfx.name;
-              onVfxEventRef.current(`At Start -> ${targetLabel}`);
-              playVfxSfx(v.events.atStart);
-              spawnVfxParticle(
-                v.directional.offsetX,
-                v.directional.offsetY,
-                v.directional.offsetZ,
-                v.events.atStart,
-                8
-              );
-              if (hasVfx) {
-                spawnChainedVfx(
-                  `${ownerTag}:atStart`,
-                  depth + 1,
-                  v.directional.offsetX,
-                  v.directional.offsetY,
-                  v.directional.offsetZ,
-                  v.events.atStart.spawnVfx,
-                  false
-                );
-              }
-            }
-          },
-          onImpact: (ix, iy, iz, kind, v) => {
-            const hasVfx = Boolean(v.events.atImpact.spawnVfx?.enabled);
-            const impactKey = `${ownerTag}:atImpact#${ctrl.getCycleId()}`;
-            const shouldSpawnVfx = hasVfx && !spawnedImpactKeys.has(impactKey);
-            if (v.events.atImpact.playSfx.enabled || v.events.atImpact.spawnParticle.enabled || shouldSpawnVfx) {
-              const targetLabel = shouldSpawnVfx
-                ? v.events.atImpact.spawnVfx?.importedIdentifier || v.events.atImpact.spawnVfx?.presetName
-                : v.events.atImpact.spawnParticle.enabled
-                  ? v.events.atImpact.spawnParticle.importedIdentifier ||
-                    v.events.atImpact.spawnParticle.presetName
-                  : v.events.atImpact.playSfx.name;
-              onVfxEventRef.current(`At Impact (${kind}) -> ${targetLabel}`);
-              playVfxSfx(v.events.atImpact);
-              spawnVfxParticle(ix, iy, iz, v.events.atImpact, 12);
-              if (shouldSpawnVfx) {
-                spawnChainedVfx(
-                  `${ownerTag}:atImpact`,
-                  depth + 1,
-                  ix,
-                  iy,
-                  iz,
-                  v.events.atImpact.spawnVfx,
-                  true,
-                  impactKey
-                );
-              }
-            }
-          },
-          onPeak: (px, py, pz, v) => {
-            const hasVfx = Boolean(v.events.atPeak.spawnVfx?.enabled);
-            if (v.events.atPeak.playSfx.enabled || v.events.atPeak.spawnParticle.enabled || hasVfx) {
-              const targetLabel = hasVfx
-                ? v.events.atPeak.spawnVfx?.importedIdentifier || v.events.atPeak.spawnVfx?.presetName
-                : v.events.atPeak.spawnParticle.enabled
-                  ? v.events.atPeak.spawnParticle.importedIdentifier ||
-                    v.events.atPeak.spawnParticle.presetName
-                  : v.events.atPeak.playSfx.name;
-              onVfxEventRef.current(`At Peak -> ${targetLabel}`);
-              playVfxSfx(v.events.atPeak);
-              spawnVfxParticle(px, py, pz, v.events.atPeak, 14);
-              if (hasVfx) {
-                spawnChainedVfx(
-                  `${ownerTag}:atPeak`,
-                  depth + 1,
-                  px,
-                  py,
-                  pz,
-                  v.events.atPeak.spawnVfx,
-                  false
-                );
-              }
-            }
-          },
-          onEnd: (v) => {
-            const hasVfx = Boolean(v.events.atEnd.spawnVfx?.enabled);
-            if (v.events.atEnd.playSfx.enabled || v.events.atEnd.spawnParticle.enabled || hasVfx) {
-              const targetLabel = hasVfx
-                ? v.events.atEnd.spawnVfx?.importedIdentifier || v.events.atEnd.spawnVfx?.presetName
-                : v.events.atEnd.spawnParticle.enabled
-                  ? v.events.atEnd.spawnParticle.importedIdentifier ||
-                    v.events.atEnd.spawnParticle.presetName
-                  : v.events.atEnd.playSfx.name;
-              onVfxEventRef.current(`At End -> ${targetLabel}`);
-              playVfxSfx(v.events.atEnd);
-              const ex = ctrl.currentOrigin.x;
-              const ey = ctrl.currentOrigin.y;
-              const ez = ctrl.currentOrigin.z;
-              spawnVfxParticle(ex, ey, ez, v.events.atEnd, 10);
-              if (hasVfx) {
-                spawnChainedVfx(
-                  `${ownerTag}:atEnd`,
-                  depth + 1,
-                  ex,
-                  ey,
-                  ez,
-                  v.events.atEnd.spawnVfx,
-                  false
-                );
-              }
-            }
-          },
-          onCameraShake: (intensity) => {
-            shakeTrauma = Math.min(1.0, Math.max(shakeTrauma, intensity));
-          },
-          onSpawnVanillaAux: (ax, ay, az, presetName, count) => {
-            engineRef.current.spawnVfxBurstAt(
-              ax,
-              ay,
-              az,
-              cur,
-              presetName,
-              undefined,
-              count,
-              undefined,
-              libraryRef.current
-            );
-          },
-        });
-
-        const totalVfxDt = isSoftwareGl ? Math.min(0.24, rawDt) : dt;
-        const subSteps = Math.max(1, Math.ceil(totalVfxDt / 0.05));
-        const subDt = totalVfxDt / subSteps;
+      if (isVfxMode) {
         const rootCallbacks = makeVfxCallbacks('root', 0, vfxController);
-
         for (let si = 0; si < subSteps; si++) {
           vfxController.step(
             subDt,
@@ -1839,6 +1931,117 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           );
         }
 
+        if (!transformControls.dragging) {
+          locatorGroup.position.copy(vfxController.currentOrigin);
+        }
+      }
+
+      // Step Sandstorm Liquid Metaballs Controller when active
+      let currentSandstormCount = 0;
+      if (isSandstormMode) {
+        const curSS = sandstormStateRef.current;
+        const ssColliders = getCollidersForState(cur);
+        const ssSceneColliders = {
+          blocks: ssColliders.blocks,
+          entities: ssColliders.entities,
+          showBlocks: cur.showBlockColliders,
+          showEntities: cur.showEntityCollider && cur.mobEntity !== 'none',
+        };
+        const ssDt = isSoftwareGl ? Math.min(0.16, rawDt) : dt;
+        const ssSub = Math.max(1, Math.ceil(ssDt / 0.04));
+        const subStepDt = ssDt / ssSub;
+        for (let si = 0; si < ssSub; si++) {
+          currentSandstormCount = sandstormController.step(
+            subStepDt,
+            curSS,
+            cur.isPlaying,
+            cur.playbackMode,
+            (kind, node, worldPos) => {
+              const label =
+                node.action === 'playSfx'
+                  ? `SFX (${node.sfxPreset || 'pop'})`
+                  : node.sourceType === 'particle'
+                    ? `${node.importedIdentifier || node.name} [Vanilla]`
+                    : node.sourceType === 'vfx'
+                      ? `${node.importedIdentifier || node.name} [VFX]`
+                      : `${node.name} (${node.preset})`;
+              onSandstormEventRef.current?.(`${kind}: ${label}`);
+              if (node.action === 'playSfx') {
+                if (!cur.sound.muted) {
+                  if (node.audioDataUrl) {
+                    soundSynth.playDataUrl(node.audioDataUrl);
+                  } else {
+                    soundSynth.playBuiltin(
+                      (node.sfxPreset as Parameters<typeof soundSynth.playBuiltin>[0]) || 'pop'
+                    );
+                  }
+                }
+                return;
+              }
+
+              const tx = worldPos ? worldPos[0] : curSS.origin[0] + node.offsetPos[0];
+              const ty = worldPos ? worldPos[1] : curSS.origin[1] + node.offsetPos[1];
+              const tz = worldPos ? worldPos[2] : curSS.origin[2] + node.offsetPos[2];
+
+              if (node.sourceType === 'particle') {
+                const importedCfg =
+                  (node.importedConfig as ParticleProjectState | undefined) ||
+                  (node.importedIdentifier ? libraryRef.current[node.importedIdentifier] : undefined);
+                engineRef.current.spawnVfxBurstAt(
+                  tx,
+                  ty,
+                  tz,
+                  cur,
+                  node.importedIdentifier || node.name,
+                  importedCfg,
+                  Math.max(1, node.particleCount || 18),
+                  undefined,
+                  libraryRef.current
+                );
+                return;
+              }
+
+              if (node.sourceType === 'vfx') {
+                const candidatePreset =
+                  VFX_PRESETS.includes(node.name as VfxPresetName)
+                    ? (node.name as VfxPresetName)
+                    : VFX_PRESETS.includes((node.importedIdentifier || '') as VfxPresetName)
+                      ? (node.importedIdentifier as VfxPresetName)
+                      : undefined;
+                const importedVfx =
+                  (node.importedConfig as VfxProjectState | undefined) ||
+                  (node.importedIdentifier ? vfxLibraryRef.current[node.importedIdentifier] : undefined) ||
+                  (candidatePreset ? applyVfxPreset(createInitialVfxState(), candidatePreset) : undefined);
+                const target: VfxSpawnTarget = {
+                  enabled: true,
+                  presetName: importedVfx?.preset || candidatePreset || 'Water Splash',
+                  sourceType: node.importedConfig || (node.importedIdentifier && vfxLibraryRef.current[node.importedIdentifier]) ? 'imported' : 'builtin',
+                  importedIdentifier: node.importedIdentifier || importedVfx?.identifier,
+                  importedConfig: importedVfx,
+                };
+                spawnChainedVfx(
+                  `ss:${kind}:${node.id}`,
+                  1,
+                  tx,
+                  ty,
+                  tz,
+                  target,
+                  kind === 'atCollision'
+                );
+              }
+            },
+            ssSceneColliders
+          );
+        }
+        if (!transformControls.dragging) {
+          locatorGroup.position.set(curSS.origin[0], curSS.origin[1], curSS.origin[2]);
+        }
+      } else {
+        sandstormController.hideWireframe();
+      }
+
+      // Step active chained Blockstorm VFX slots in BOTH Blockstorm VFX and Sandstorm modes
+      if (allowChainedVfx) {
         for (const slot of chainedSlots) {
           if (!slot.active) continue;
           slot.ctrl.rootGroup.visible = true;
@@ -1860,53 +2063,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
             slot.ctrl.rootGroup.visible = false;
           }
         }
-
-        if (!transformControls.dragging) {
-          locatorGroup.position.copy(vfxController.currentOrigin);
-        }
-      }
-
-      // Step Sandstorm Liquid Metaballs Controller when active
-      const isSandstormMode = editorModeRef.current === 'sandstorm';
-      let currentSandstormCount = 0;
-      if (isSandstormMode) {
-        const curSS = sandstormStateRef.current;
-        const ssColliders = getCollidersForState(cur);
-        const ssSceneColliders = {
-          blocks: ssColliders.blocks,
-          entities: ssColliders.entities,
-          showBlocks: cur.showBlockColliders,
-          showEntities: cur.showEntityCollider && cur.mobEntity !== 'none',
-        };
-        const ssDt = isSoftwareGl ? Math.min(0.16, rawDt) : dt;
-        const ssSub = Math.max(1, Math.ceil(ssDt / 0.04));
-        const subStepDt = ssDt / ssSub;
-        for (let si = 0; si < ssSub; si++) {
-          currentSandstormCount = sandstormController.step(
-            subStepDt,
-            curSS,
-            cur.isPlaying,
-            cur.playbackMode,
-            (kind, node) => {
-              const label =
-                node.action === 'playSfx'
-                  ? `SFX (${node.sfxPreset || 'pop'})`
-                  : `${node.name} (${node.preset})`;
-              onSandstormEventRef.current?.(`${kind}: ${label}`);
-              if (node.action === 'playSfx' && !cur.sound.muted) {
-                soundSynth.playBuiltin(
-                  (node.sfxPreset as Parameters<typeof soundSynth.playBuiltin>[0]) || 'pop'
-                );
-              }
-            },
-            ssSceneColliders
-          );
-        }
-        if (!transformControls.dragging) {
-          locatorGroup.position.set(curSS.origin[0], curSS.origin[1], curSS.origin[2]);
-        }
-      } else {
-        sandstormController.hideWireframe();
       }
 
       // Advance particle simulation with isolated per-layer SFX & Event routing
@@ -2175,6 +2331,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       vfxController.dispose();
       sandstormControllerRef.current = null;
       sandstormController.dispose(scene);
+      vfxPixelFilterPass.dispose();
       clearChainedVfxRef.current = null;
       for (const slot of chainedSlots) {
         slot.ctrl.dispose();

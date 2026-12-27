@@ -90,7 +90,11 @@ export interface SandstormSceneColliders {
 }
 
 export interface SandstormEventCallbacks {
-  onTrigger?: (kind: SandstormTriggerKind, node: SandstormTriggerNode) => void;
+  onTrigger?: (
+    kind: SandstormTriggerKind,
+    node: SandstormTriggerNode,
+    worldPos?: [number, number, number]
+  ) => void;
 }
 
 class SeededRng {
@@ -599,10 +603,18 @@ export class SandstormSimulationEngine {
     cb?: SandstormEventCallbacks
   ) {
     if (!node.enabled) return;
-    cb?.onTrigger?.(kind, node);
+    const triggerPos: [number, number, number] = [
+      parent.x + node.offsetPos[0],
+      parent.y + node.offsetPos[1],
+      parent.z + node.offsetPos[2],
+    ];
+    cb?.onTrigger?.(kind, node, triggerPos);
 
     // Play SFX action only notifies callback (Viewport3D plays audio)
     if (node.action === 'playSfx') return;
+    // Chained Vanilla particle & Blockstorm VFX nodes render via their native engines
+    // (never spawn fallback Sandstorm metaball goo blobs).
+    if (node.sourceType === 'particle' || node.sourceType === 'vfx') return;
     if (parent.depth >= MAX_EVENT_DEPTH) return;
 
     const def = findSandstormPreset(node.preset);

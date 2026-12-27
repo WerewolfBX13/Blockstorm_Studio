@@ -146,10 +146,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
         <div className="flex-1 overflow-y-auto p-4 space-y-5">
           {/* Show Texture & Selection Tools only when Particle Mesh is Sprite */}
           {state.particleMesh === 'sprite' && (
-            <div
-              className="space-y-3 pb-4 border-b border-white/10"
-              data-guide="Texture & Selection Tools | Select built-in grayscale sprites, flipbooks, or custom PNGs when Particle Mesh is set to Sprite."
-            >
+            <div className="space-y-3 pb-4 border-b border-white/10">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-slate-100">
                   Texture & Selection Tools
@@ -212,6 +209,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
               <input
                 type="search"
                 aria-label="Search Sandstorm presets"
+                data-guide="Search Presets | Filter core and Firebreath X presets by name or behavior."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search 33 presets..."
@@ -224,6 +222,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
                 <button
                   key={cat}
                   type="button"
+                  data-guide={`${cat} Filter | Shows only ${cat === 'All' ? 'all core' : cat.toLowerCase()} presets.`}
                   onClick={() => onChangeState((p) => ({ ...p, category: cat }))}
                   className={`px-2 py-1 rounded text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     state.category === cat
@@ -253,6 +252,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
                     key={p.name}
                     type="button"
                     title={p.description}
+                    data-guide={`${p.name} | ${p.description}`}
                     onClick={() => selectPreset(p.name)}
                     className={`px-1.5 py-1.5 rounded border text-[11px] font-medium truncate transition-colors cursor-pointer ${
                       active
@@ -286,6 +286,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
                     key={p.name}
                     type="button"
                     title={p.description}
+                    data-guide={`${p.name} | ${p.description}`}
                     onClick={() => selectPreset(p.name)}
                     className={`px-2 py-1.5 rounded border text-[11px] font-medium text-left truncate transition-colors cursor-pointer ${
                       active
@@ -301,10 +302,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
           </section>
 
           {/* Color Ramp & Quick Elemental Palettes */}
-          <section
-            className="space-y-2.5 pt-3 border-t border-white/10"
-            data-guide="Color Ramp & Palettes | Controls the 3-stop palette for Liquid Goo or varied sprite colors (Rainbow or elemental gradient)."
-          >
+          <section className="space-y-2.5 pt-3 border-t border-white/10">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-semibold text-slate-100">
                 {state.particleMesh === 'sprite' ? 'Sprite Color Ramp' : 'Color Ramp'}
@@ -314,11 +312,11 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
                   className="inline-flex rounded bg-[#121418] p-0.5 border border-white/10"
                   role="group"
                   aria-label="Rainbow Sprite Colors"
-                  data-guide="Rainbow Sprites | Cycles each spawned sprite across the full rainbow spectrum instead of the 3-stop palette."
                 >
                   <button
                     type="button"
                     aria-pressed={Boolean(state.fluid.rainbowSprites)}
+                    data-guide="Rainbow Sprites | Cycles each spawned sprite across the full rainbow spectrum."
                     onClick={() =>
                       onChangeState((p) => ({
                         ...p,
@@ -336,6 +334,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
                   <button
                     type="button"
                     aria-pressed={!state.fluid.rainbowSprites}
+                    data-guide="Ramp Mode | Tints sprites using your 3-stop Primary, Secondary, and Rim colors."
                     onClick={() =>
                       onChangeState((p) => ({
                         ...p,
@@ -355,6 +354,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
             </div>
             <div
               className="h-6 w-full rounded border border-white/15"
+              data-guide="Color Ramp Preview | Visualizes the active color gradient applied across particles."
               style={{
                 background:
                   state.particleMesh === 'sprite' && state.fluid.rainbowSprites
@@ -365,13 +365,14 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { key: 'primaryColor', label: 'Primary' },
-                  { key: 'secondaryColor', label: 'Secondary' },
-                  { key: 'accentColor', label: 'Rim / Core' },
+                  { key: 'primaryColor', label: 'Primary', guide: 'Primary Color | Main mid-tone color for the liquid goo or sprite ramp.' },
+                  { key: 'secondaryColor', label: 'Secondary', guide: 'Secondary Color | Darker shadow/tail color in the gradient ramp.' },
+                  { key: 'accentColor', label: 'Rim / Core', guide: 'Rim / Core Color | Bright highlight and Fresnel rim tint.' },
                 ] as const
-              ).map(({ key, label }) => (
+              ).map(({ key, label, guide }) => (
                 <label
                   key={key}
+                  data-guide={guide}
                   className="flex flex-col items-center gap-1 p-1.5 rounded bg-[#121418] border border-white/10 cursor-pointer"
                 >
                   <input
@@ -390,10 +391,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
                 </label>
               ))}
             </div>
-            <div
-              className="space-y-1.5"
-              data-guide="Quick Elemental Palettes | Applies coordinated 3-color elemental ramps (Arcane, Solar, Hydro, Wind, Void, etc.) without resetting emitter shape."
-            >
+            <div className="space-y-1.5">
               <span className="text-[11px] font-medium text-slate-300 block">
                 Quick Elemental Palettes
               </span>
@@ -402,6 +400,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
                   <button
                     key={pal.id}
                     type="button"
+                    data-guide={`${pal.label} Palette | Applies the ${pal.label} 3-stop elemental color ramp.`}
                     onClick={() =>
                       onChangeState((p) => ({
                         ...p,
@@ -435,6 +434,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
               <h3 className="text-xs font-semibold text-slate-100">Dual JSON Export</h3>
               <button
                 type="button"
+                data-guide="Full View | Opens the full formatted JSON viewer modal to inspect or copy."
                 onClick={onOpenJsonModal}
                 className="text-[11px] font-medium text-amber-300 hover:text-amber-200 flex items-center gap-1 cursor-pointer"
               >
@@ -446,6 +446,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
             <div className="grid grid-cols-2 gap-1 bg-[#121418] p-0.5 rounded border border-white/10">
               <button
                 type="button"
+                data-guide="Blockstorm Mod Format | Previews and exports the full .sandstorm.json schema."
                 onClick={() => onChangeState((p) => ({ ...p, exportFormat: 'mod_json' }))}
                 className={`py-1 text-[10px] font-semibold rounded transition-colors cursor-pointer ${
                   state.exportFormat === 'mod_json'
@@ -457,6 +458,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
               </button>
               <button
                 type="button"
+                data-guide="Snowstorm Molang Format | Converts this emitter to Bedrock .particle.json syntax."
                 onClick={() => onChangeState((p) => ({ ...p, exportFormat: 'snowstorm' }))}
                 className={`py-1 text-[10px] font-semibold rounded transition-colors cursor-pointer ${
                   state.exportFormat === 'snowstorm'
