@@ -272,7 +272,7 @@ export function updateSpeedSetting<K extends keyof SpeedSettings>(
 
 export function updatePhysicsRule(
   state: ParticleProjectState,
-  key: 'particlesCollide' | 'boundingBox' | 'ghostParticles' | 'entityBased' | 'hollowBehind' | 'skipThrough',
+  key: 'particlesCollide' | 'boundingBox' | 'ghostParticles' | 'entityBased' | 'skipThrough',
   enabled: boolean
 ): ParticleProjectState {
   const next: PhysicsSettings = { ...state.physics };
@@ -280,11 +280,10 @@ export function updatePhysicsRule(
   if (key === 'ghostParticles') {
     next.ghostParticles = enabled;
     if (enabled) {
-      // Auto disables Particles Collide, Bounding Box, Entity Based, Hollow Behind, and Skip Through
+      // Auto disables Particles Collide, Bounding Box, Entity Based, and Skip Through
       next.particlesCollide = false;
       next.boundingBox = false;
       next.entityBased = false;
-      next.hollowBehind = false;
       next.skipThrough = false;
     }
   } else if (key === 'boundingBox') {
@@ -301,13 +300,6 @@ export function updatePhysicsRule(
       next.particlesCollide = true;
       next.ghostParticles = false;
     }
-  } else if (key === 'hollowBehind') {
-    next.hollowBehind = enabled;
-    if (enabled) {
-      next.particlesCollide = true;
-      next.ghostParticles = false;
-      next.boundingBox = false;
-    }
   } else if (key === 'skipThrough') {
     next.skipThrough = enabled;
     if (enabled) {
@@ -322,7 +314,6 @@ export function updatePhysicsRule(
     } else {
       next.boundingBox = false;
       next.entityBased = false;
-      next.hollowBehind = false;
       next.skipThrough = false;
     }
   }

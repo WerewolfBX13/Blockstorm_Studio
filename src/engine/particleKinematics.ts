@@ -65,23 +65,22 @@ export function isPointInsideBox(
 }
 
 /**
- * Returns true if the line segment from origin (ox, oy, oz) to particle (px, py, pz)
- * intersects the given AABB collider strictly before reaching the particle (casting a shadow behind it).
- * Flat floor slabs (maxY <= 0.05) are ignored when the particle is above the floor so they never hollow everything above ground.
+ * Returns true if the line segment from (x0, y0, z0) to (x1, y1, z1)
+ * intersects the given AABB collider (optionally expanded by pad).
  */
-export function isSegmentOccludedByBox(
-  ox: number,
-  oy: number,
-  oz: number,
-  px: number,
-  py: number,
-  pz: number,
-  box: ColliderBox
+export function doesSegmentIntersectBox(
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  box: ColliderBox,
+  pad = 0
 ): boolean {
-  if (box.maxY <= 0.05 && oy >= 0 && py >= 0) return false;
-  const dx = px - ox;
-  const dy = py - oy;
-  const dz = pz - oz;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dz = z1 - z0;
   let tMin = 0;
   let tMax = 1;
 
@@ -101,12 +100,11 @@ export function isSegmentOccludedByBox(
     return tMin <= tMax;
   };
 
-  if (!checkAxis(ox, dx, box.minX, box.maxX)) return false;
-  if (!checkAxis(oy, dy, box.minY, box.maxY)) return false;
-  if (!checkAxis(oz, dz, box.minZ, box.maxZ)) return false;
+  if (!checkAxis(x0, dx, box.minX - pad, box.maxX + pad)) return false;
+  if (!checkAxis(y0, dy, box.minY - pad, box.maxY + pad)) return false;
+  if (!checkAxis(z0, dz, box.minZ - pad, box.maxZ + pad)) return false;
 
-  // Must enter at or after origin and reach inside/exit strictly before arriving at particle
-  return tMax > 0.001 && tMin < 0.999 && tMin > 0.001;
+  return tMax >= 0 && tMin <= 1;
 }
 
 function getAllEventSpawns(trigger: {
@@ -1678,24 +1676,26 @@ export class ParticleSimulationEngine {
       let collidedKind: 'block' | 'entity' = 'block';
       let hiddenByCollider = false;
       const radius = Math.max(0.05, p.size * 0.35);
-      const isHollow = Boolean(activeCfg.physics.hollowBehind);
       const isSkip = Boolean(activeCfg.physics.skipThrough);
 
-      if (isHollow || isSkip) {
-        const effOrigin = this.getEffectiveOrigin(state);
-        const origX = p.depth === 0 ? effOrigin.x : p.originX;
-        const origY = p.depth === 0 ? effOrigin.y : p.originY;
-        const origZ = p.depth === 0 ? effOrigin.z : p.originZ;
+      if (isSkip) {
+        const wasHidden = Boolean(p.hiddenByCollider);
         for (let c = 0; c < activeColliders.length; c++) {
           const box = activeColliders[c];
-          if (isSkip && isPointInsideBox(nextX, nextY, nextZ, box, radius * 0.25)) {
+          const pad = radius * 0.25;
+          const insideNow = isPointInsideBox(nextX, nextY, nextZ, box, pad);
+          const crossedSeg =
+            !insideNow &&
+            doesSegmentIntersectBox(p.x, p.y, p.z, nextX, nextY, nextZ, box, pad);
+          if (insideNow) {
             hiddenByCollider = true;
-            collided = true;
-            collidedKind = box.kind;
+            if (!wasHidden) {
+              collided = true;
+              collidedKind = box.kind;
+            }
             break;
           }
-          if (isHollow && isSegmentOccludedByBox(origX, origY, origZ, nextX, nextY, nextZ, box)) {
-            hiddenByCollider = true;
+          if (crossedSeg && !wasHidden) {
             collided = true;
             collidedKind = box.kind;
             break;

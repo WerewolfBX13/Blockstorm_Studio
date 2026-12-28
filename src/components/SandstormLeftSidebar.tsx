@@ -84,7 +84,6 @@ const HITBOX_BEHAVIORS: { id: SandstormHitboxBehavior; label: string; sub: strin
   { id: 'bounce', label: 'Bounce', sub: 'Elastic' },
   { id: 'stop', label: 'Stop', sub: 'Stick' },
   { id: 'pass', label: 'Pass Through', sub: 'No Clip' },
-  { id: 'hollow', label: 'Hollow Behind', sub: 'Hide in Shadow' },
   { id: 'skip', label: 'Skip Through', sub: 'Cut Inside Box' },
 ];
 
@@ -1819,6 +1818,8 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                           })
                         }
                         className={`px-2 py-1.5 rounded border text-left transition-colors cursor-pointer ${
+                          hb.id === 'skip' ? 'col-span-2' : ''
+                        } ${
                           active
                             ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-semibold'
                             : 'bg-[#121418] border-white/10 text-slate-300 hover:border-white/25'

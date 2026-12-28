@@ -1299,16 +1299,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 }
               />
               <YesNoSwitch
-                id="phys-hollow-behind"
-                label="Hollow Behind"
-                description="Hides particles in the shadow behind hit blocks/entities while keeping the stream flowing."
-                value={Boolean(state.physics.hollowBehind)}
-                guide="Hollow Behind | Carves a shadow mask behind collider boxes along rays from the emitter origin."
-                onChange={(v) =>
-                  onChangeState((p) => updatePhysicsRule(p, 'hollowBehind', v))
-                }
-              />
-              <YesNoSwitch
                 id="phys-skip-through"
                 label="Skip Through"
                 description="Cuts out particles inside hit blocks/entities so they skip cleanly out the other side."

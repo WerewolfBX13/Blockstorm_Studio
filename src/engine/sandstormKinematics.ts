@@ -19,7 +19,7 @@ import {
   DEFAULT_BLOCK_COLLIDERS,
   DEFAULT_ENTITY_COLLIDERS,
   isPointInsideBox,
-  isSegmentOccludedByBox,
+  doesSegmentIntersectBox,
 } from './particleKinematics';
 import { sampleVariedParticleColor } from '../utils/colorRamp';
 
@@ -1173,6 +1173,9 @@ export class SandstormSimulationEngine {
       p.alpha = Math.max(0, Math.min(1, Math.min(fi, fo)));
 
       let killNow = false;
+      const prevX = p.x;
+      const prevY = p.y;
+      const prevZ = p.z;
 
       if (!p.pooled && !p.disableAllMotion) {
         p.vy += p.gravity * clampedDt;
@@ -1276,24 +1279,25 @@ export class SandstormSimulationEngine {
           }
         }
 
-        // Strict Collider Check (honors NONE, blocks only, entities only, both, hollow behind, skip through)
+        // Strict Collider Check (honors NONE, blocks only, entities only, both, skip through)
         let collided = false;
         let hiddenByCollider = false;
         if (collisionActive && (activeBlocks.length > 0 || activeEntities.length > 0)) {
           const behavior = p.collision.hitboxBehavior;
-          if (behavior === 'hollow' || behavior === 'skip') {
+          if (behavior === 'skip') {
+            const wasHidden = Boolean(p.hiddenByCollider);
             const checkAll = [...activeBlocks, ...activeEntities];
             for (const box of checkAll) {
-              if (behavior === 'skip' && isPointInsideBox(p.x, p.y, p.z, box, 0.04)) {
+              const insideNow = isPointInsideBox(p.x, p.y, p.z, box, 0.1);
+              const crossedSeg =
+                !insideNow &&
+                doesSegmentIntersectBox(prevX, prevY, prevZ, p.x, p.y, p.z, box, 0.1);
+              if (insideNow) {
                 hiddenByCollider = true;
-                collided = true;
+                if (!wasHidden) collided = true;
                 break;
               }
-              if (
-                behavior === 'hollow' &&
-                isSegmentOccludedByBox(p.centerX, p.centerY, p.centerZ, p.x, p.y, p.z, box)
-              ) {
-                hiddenByCollider = true;
+              if (crossedSeg && !wasHidden) {
                 collided = true;
                 break;
               }
@@ -1383,7 +1387,9 @@ export class SandstormSimulationEngine {
             for (const node of p.events.atCollision) {
               const onceOnly =
                 node.action === 'evolve' ||
-                (node.action === 'spawnParticle' && p.collision.hitboxBehavior !== 'bounce');
+                (node.action === 'spawnParticle' &&
+                  p.collision.hitboxBehavior !== 'bounce' &&
+                  p.collision.hitboxBehavior !== 'skip');
               if (onceOnly && p.evolvedCollisionIds.has(node.id)) continue;
               if (onceOnly) p.evolvedCollisionIds.add(node.id);
               this.spawnTriggerNode(node, p, state, 'atCollision', cb);

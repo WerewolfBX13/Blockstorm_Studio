@@ -90,8 +90,6 @@ export function generateSandstormSnowstormJson(state: SandstormProjectState) {
   const collisionEnabled =
     state.collision.stopOnCollision &&
     state.collision.hitboxBehavior !== 'pass' &&
-    state.collision.hitboxBehavior !== 'hollow' &&
-    state.collision.hitboxBehavior !== 'skip' &&
     state.collision.collideWith !== 'none';
 
   const components: Record<string, unknown> = {
@@ -153,11 +151,27 @@ export function generateSandstormSnowstormJson(state: SandstormProjectState) {
     'minecraft:particle_motion_collision': !collisionEnabled
       ? undefined
       : {
-          collision_drag: state.collision.hitboxBehavior === 'splat_pool' ? 4.5 : 0.8,
+          collision_drag:
+            state.collision.hitboxBehavior === 'splat_pool'
+              ? 4.5
+              : state.collision.hitboxBehavior === 'skip'
+                ? 0.0
+                : 0.8,
           coefficient_of_restitution:
             state.collision.hitboxBehavior === 'bounce' ? state.collision.bounceFactor : 0.0,
           collision_radius: Number((e.initialSize * 0.4).toFixed(2)),
           expire_on_contact: Boolean(state.events.advanced?.expireOnContact),
+          ...(state.events.atCollision.some((n) => n.enabled)
+            ? {
+                events: state.events.atCollision
+                  .map((n, idx) => ({ n, idx }))
+                  .filter(({ n }) => n.enabled)
+                  .map(({ n, idx }) => ({
+                    event: `collision_${idx}_${n.name.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`,
+                    min_speed: 0.01,
+                  })),
+              }
+            : {}),
         },
     'minecraft:particle_custom_rotation_curve': rotExpr,
   };
@@ -372,6 +386,12 @@ export function parseSandstormModJson(rawText: string): SandstormProjectState {
       ...DEFAULT_SANDSTORM_COLLISION,
       ...(presetDef.collision || {}),
       ...(parsed.collision || {}),
+      hitboxBehavior:
+        (parsed.collision?.hitboxBehavior as string | undefined) === 'hollow'
+          ? 'pass'
+          : (parsed.collision?.hitboxBehavior ??
+              presetDef.collision?.hitboxBehavior ??
+              DEFAULT_SANDSTORM_COLLISION.hitboxBehavior),
     },
     events: parsed.events ? sanitizeEvents(parsed.events) : createEmptySandstormEvents(),
     origin:

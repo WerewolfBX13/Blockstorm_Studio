@@ -18,7 +18,7 @@ export type SandstormEmitterShape =
 
 export type SandstormFlowType = 'default' | 'root_to_tail' | 'tail_to_root';
 
-export type SandstormHitboxBehavior = 'stop' | 'bounce' | 'splat_pool' | 'pass' | 'hollow' | 'skip';
+export type SandstormHitboxBehavior = 'stop' | 'bounce' | 'splat_pool' | 'pass' | 'skip';
 
 export type SandstormCollideTarget = 'both' | 'blocks' | 'entities' | 'none';
 

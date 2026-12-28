@@ -186,7 +186,6 @@ export interface PhysicsSettings {
   boundingBox: boolean;
   ghostParticles: boolean;
   entityBased: boolean;
-  hollowBehind?: boolean;
   skipThrough?: boolean;
   bounciness: number; // 0 - 1
   friction: number; // 0 - 1

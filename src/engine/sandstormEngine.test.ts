@@ -1127,13 +1127,29 @@ test('Pixel Beam example executes all 5 chained stages past 1200 particles and h
   assert.ok(maxParticles > 1200, `Expected uncapped total particles > 1200, got ${maxParticles}`);
 });
 
-test('Sandstorm Hollow Behind and Skip Through hide particles without stopping motion', () => {
+test('Sandstorm Skip Through hides inside box, keeps moving, and fires At Collision cleanly', () => {
   const box = { minX: -1, minY: 0, minZ: 1.5, maxX: 1, maxY: 3, maxZ: 2.5, kind: 'block' as const };
   const colliders = { blocks: [box], entities: [], showBlocks: true, showEntities: false };
 
   const base = createInitialSandstormState();
   base.origin = [0, 1.5, 0];
-  base.events = createEmptySandstormEvents();
+  base.events = {
+    ...createEmptySandstormEvents(),
+    atCollision: [
+      {
+        id: 'skip-col-node',
+        name: 'Impact Spark',
+        action: 'spawnParticle',
+        preset: 'Sparkle',
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 0.2,
+        scaleMultiplier: 1,
+        particleCount: 4,
+      },
+    ],
+  };
   base.emitter = {
     ...base.emitter,
     shape: 'box',
@@ -1153,7 +1169,7 @@ test('Sandstorm Hollow Behind and Skip Through hide particles without stopping m
     lifetime: 4,
   };
 
-  // Skip Through: hides particle inside [1.5, 2.5], reveals again past z=2.5 without stopping
+  // Normal pass-through: Hitbox Interaction + Skip Through hides inside [1.5, 2.5], reveals past z=2.5, fires At Collision once
   const skipState = {
     ...base,
     collision: { ...base.collision, stopOnCollision: true, collideWith: 'blocks' as const, hitboxBehavior: 'skip' as const },
@@ -1162,8 +1178,20 @@ test('Sandstorm Hollow Behind and Skip Through hide particles without stopping m
   skipSim.reset(7);
   let sawHiddenInside = false;
   let sawVisiblePast = false;
+  let collisionCount = 0;
   for (let i = 0; i < 20; i++) {
-    skipSim.step(0.05, skipState, true, 'once', undefined, colliders);
+    skipSim.step(
+      0.05,
+      skipState,
+      true,
+      'once',
+      {
+        onTrigger: (kind) => {
+          if (kind === 'atCollision') collisionCount++;
+        },
+      },
+      colliders
+    );
     const p = skipSim.particles[0];
     if (!p) continue;
     if (p.z > 1.6 && p.z < 2.4 && p.alpha === 0) sawHiddenInside = true;
@@ -1171,22 +1199,50 @@ test('Sandstorm Hollow Behind and Skip Through hide particles without stopping m
   }
   assert.ok(sawHiddenInside, 'Skip Through must hide particle while inside collider box');
   assert.ok(sawVisiblePast, 'Skip Through must keep moving and reveal particle past collider box');
+  assert.equal(collisionCount, 1, 'Skip Through must fire At Collision once per collider crossing');
 
-  // Hollow Behind: keeps particle hidden in shadow behind collider along ray from origin
-  const hollowState = {
-    ...base,
-    collision: { ...base.collision, stopOnCollision: true, collideWith: 'blocks' as const, hitboxBehavior: 'hollow' as const },
+  // High-speed tunneling over a thin box in a single frame still triggers At Collision
+  const thinBox = { minX: -1, minY: 0, minZ: 1.5, maxX: 1, maxY: 3, maxZ: 1.7, kind: 'block' as const };
+  const fastState = {
+    ...skipState,
+    emitter: { ...skipState.emitter, flowVelocity: [0, 0, 50] as [number, number, number] },
   };
-  const hollowSim = new SandstormSimulationEngine();
-  hollowSim.reset(7);
-  let sawShadowBehind = false;
-  for (let i = 0; i < 20; i++) {
-    hollowSim.step(0.05, hollowState, true, 'once', undefined, colliders);
-    const p = hollowSim.particles[0];
-    if (!p) continue;
-    if (p.z > 2.7 && p.alpha === 0) sawShadowBehind = true;
+  const fastSim = new SandstormSimulationEngine();
+  fastSim.reset(7);
+  let fastColCount = 0;
+  for (let i = 0; i < 4; i++) {
+    fastSim.step(
+      0.05,
+      fastState,
+      true,
+      'once',
+      {
+        onTrigger: (kind) => {
+          if (kind === 'atCollision') fastColCount++;
+        },
+      },
+      { blocks: [thinBox], entities: [], showBlocks: true, showEntities: false }
+    );
   }
-  assert.ok(sawShadowBehind, 'Hollow Behind must hide particle in shadow behind collider box');
+  assert.equal(fastColCount, 1, 'Fast Skip Through particle crossing a thin box must still fire At Collision');
+
+  // Snowstorm export preserves particle_motion_collision and collision events for Skip Through
+  const snowstorm = generateSandstormSnowstormJson(skipState) as {
+    particle_effect: { components: Record<string, Record<string, unknown>> };
+  };
+  const colComp = snowstorm.particle_effect.components['minecraft:particle_motion_collision'];
+  assert.ok(colComp, 'Exported Snowstorm JSON should include particle_motion_collision for Skip Through');
+  assert.equal(colComp.collision_drag, 0);
+  assert.ok(Array.isArray(colComp.events) && colComp.events.length === 1);
+
+  // Legacy 'hollow' in imported JSON sanitizes cleanly to 'pass'
+  const imported = parseSandstormModJson(
+    JSON.stringify({
+      identifier: 'sandstorm:legacy_hollow',
+      collision: { hitboxBehavior: 'hollow' },
+    })
+  );
+  assert.equal(imported.collision.hitboxBehavior, 'pass');
 });
 
 

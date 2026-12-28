@@ -1057,7 +1057,7 @@ test('Vanilla Spawn Another extraSpawns fire alongside primary spawnParticle', (
   assert.ok(!spawnedIds.has('Explosion'), 'Disabled extraSpawn must not fire');
 });
 
-test('Vanilla Hollow Behind and Skip Through mask particle alpha without stopping motion', () => {
+test('Vanilla Skip Through hides inside collider, keeps moving, and fires At Collision cleanly', () => {
   let state = createInitialProjectState();
   state = updatePhysicsRule(state, 'skipThrough', true);
   assert.equal(state.physics.particlesCollide, true);
@@ -1071,6 +1071,12 @@ test('Vanilla Hollow Behind and Skip Through mask particle alpha without stoppin
   state.speed = { ...state.speed, initialSpeed: 0, gravity: 0, drag: 0, jitter: 0 };
   state.emission = { ...state.emission, fadeIn: 0, fadeOut: 0, particleLifetime: 4 };
   state.flowPreset = 'Custom';
+  state.events.atCollision.spawnParticle = {
+    enabled: true,
+    name: 'Sparkle Burst',
+    sourceType: 'builtin',
+    presetRef: 'Sparkle Burst',
+  };
 
   // Skip Through: Steve entity hitbox is z in [1.75, 2.65]
   const skipEngine = new ParticleSimulationEngine();
@@ -1087,35 +1093,54 @@ test('Vanilla Hollow Behind and Skip Through mask particle alpha without stoppin
   sp.vz = 5;
   let sawHidden = false;
   let sawVisiblePast = false;
+  let colCalls = 0;
   for (let i = 0; i < 16; i++) {
-    skipEngine.step(0.05, state, undefined, undefined, undefined, { emitRoot: false });
+    skipEngine.step(
+      0.05,
+      state,
+      {
+        onCollision: () => {
+          colCalls++;
+        },
+      },
+      undefined,
+      undefined,
+      { emitRoot: false }
+    );
     if (sp.z > 1.85 && sp.z < 2.55 && sp.alpha === 0) sawHidden = true;
     if (sp.z > 2.8 && sp.alpha > 0.5) sawVisiblePast = true;
   }
   assert.ok(sawHidden, 'Skip Through must hide particle inside collider');
   assert.ok(sawVisiblePast, 'Skip Through must reveal particle once past collider');
+  assert.equal(colCalls, 1, 'Skip Through must fire At Collision once per collider crossing');
 
-  // Hollow Behind
-  state = updatePhysicsRule(state, 'skipThrough', false);
-  state = updatePhysicsRule(state, 'hollowBehind', true);
-  const hollowEngine = new ParticleSimulationEngine();
-  hollowEngine.reset(1);
-  const hp = hollowEngine.spawnOne(state)!;
-  hp.x = 0;
-  hp.y = 1.0;
-  hp.z = 1.0;
-  hp.originX = 0;
-  hp.originY = 1.0;
-  hp.originZ = 0;
-  hp.vx = 0;
-  hp.vy = 0;
-  hp.vz = 5;
-  let sawShadow = false;
-  for (let i = 0; i < 16; i++) {
-    hollowEngine.step(0.05, state, undefined, undefined, undefined, { emitRoot: false });
-    if (hp.z > 2.8 && hp.alpha === 0) sawShadow = true;
-  }
-  assert.ok(sawShadow, 'Hollow Behind must hide particle in shadow behind collider');
+  // High-speed segment crossing over Steve hitbox in a single frame still triggers At Collision
+  const fastEngine = new ParticleSimulationEngine();
+  fastEngine.reset(1);
+  const fp = fastEngine.spawnOne(state)!;
+  fp.x = 0;
+  fp.y = 1.0;
+  fp.z = 1.0;
+  fp.originX = 0;
+  fp.originY = 1.0;
+  fp.originZ = 0;
+  fp.vx = 0;
+  fp.vy = 0;
+  fp.vz = 60;
+  let fastColCalls = 0;
+  fastEngine.step(
+    0.05,
+    state,
+    {
+      onCollision: () => {
+        fastColCalls++;
+      },
+    },
+    undefined,
+    undefined,
+    { emitRoot: false }
+  );
+  assert.equal(fastColCalls, 1, 'Fast Skip Through particle crossing a collider must still fire At Collision');
 });
 
 
