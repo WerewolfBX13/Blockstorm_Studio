@@ -295,6 +295,7 @@ function sanitizeTriggerNode(
     accentColor: typeof obj.accentColor === 'string' ? obj.accentColor : undefined,
     radialVelocity: typeof obj.radialVelocity === 'number' ? obj.radialVelocity : undefined,
     snapToGround: typeof obj.snapToGround === 'boolean' ? obj.snapToGround : undefined,
+    boundToCage: typeof obj.boundToCage === 'boolean' ? obj.boundToCage : undefined,
     children: obj.children ? sanitizeEvents(obj.children) : undefined,
   };
 }
@@ -331,6 +332,7 @@ function sanitizeEvents(raw: unknown): SandstormEventsConfig {
         typeof rawAdv.triggerOnBounceCount === 'number' && Number.isFinite(rawAdv.triggerOnBounceCount)
           ? Math.max(0, Math.min(999, Math.round(rawAdv.triggerOnBounceCount)))
           : DEFAULT_SANDSTORM_ADVANCED_EVENTS.triggerOnBounceCount,
+      spawnSource: rawAdv.spawnSource === 'particles' ? 'particles' : 'emitter',
     },
   };
 }

@@ -7,6 +7,9 @@ import {
   SandstormTriggerNode,
 } from '../types/sandstorm';
 import {
+  DEFAULT_SANDSTORM_COLLISION,
+  DEFAULT_SANDSTORM_EMITTER,
+  DEFAULT_SANDSTORM_FLUID,
   findSandstormPreset,
   createDefaultCustomMesh,
   getSegmentDimensions,
@@ -44,6 +47,7 @@ export interface SandstormParticle {
   bounces: number;
   evolvedCollisionIds: Set<string>;
   depth: number;
+  chainId: string | null;
   isLeader: boolean;
   events: SandstormEventsConfig | null;
   firedSpawn: boolean;
@@ -95,6 +99,33 @@ export interface SandstormEventCallbacks {
     node: SandstormTriggerNode,
     worldPos?: [number, number, number]
   ) => void;
+}
+
+export interface ActiveChainedSandstorm {
+  key: string;
+  nodeId: string;
+  emitter: SandstormEmitterConfig;
+  collision: SandstormCollisionConfig;
+  fluid: {
+    primaryColor: string;
+    secondaryColor: string;
+    accentColor: string;
+    viscosity: number;
+    glitchAmount: number;
+    rainbowSprites?: boolean;
+  };
+  events: SandstormEventsConfig | null;
+  particleMesh: 'metaball' | 'sprite';
+  origin: [number, number, number];
+  offsetPos: [number, number, number];
+  inheritVel: [number, number, number];
+  scaleMult: number;
+  depth: number;
+  anchorToRoot: boolean;
+  age: number;
+  duration: number;
+  emitAccum: number;
+  leaderArmed: boolean;
 }
 
 class SeededRng {
@@ -422,9 +453,136 @@ const MAX_EVENT_DEPTH = 5;
 const HARD_PARTICLE_CAP = 1200;
 const HARD_DEBRIS_CAP = 180;
 
+function isImportedSandstormState(raw: unknown): raw is Partial<SandstormProjectState> {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    (Boolean(obj.emitter) && typeof obj.emitter === 'object') ||
+    (Boolean(obj.fluid) && typeof obj.fluid === 'object')
+  );
+}
+
+/**
+ * Resolves a chained Sandstorm trigger node into its own isolated emitter,
+ * collision, and fluid configuration. Chained Sandstorms do NOT inherit
+ * Bound To Cage, cage dimensions, cage rotation, or motion flags from the main Sandstorm.
+ */
+export function resolveChainedSandstormConfig(
+  node: SandstormTriggerNode,
+  rootState: SandstormProjectState
+): {
+  emitter: SandstormEmitterConfig;
+  collision: SandstormCollisionConfig;
+  fluid: {
+    primaryColor: string;
+    secondaryColor: string;
+    accentColor: string;
+    viscosity: number;
+    glitchAmount: number;
+    rainbowSprites?: boolean;
+  };
+  events: SandstormEventsConfig | null;
+  particleMesh: 'metaball' | 'sprite';
+} {
+  const imported =
+    node.sourceType === 'imported' && isImportedSandstormState(node.importedConfig)
+      ? node.importedConfig
+      : null;
+
+  if (imported) {
+    const impEm = imported.emitter;
+    const impCol = imported.collision;
+    const impFl = imported.fluid;
+    const childBound =
+      node.boundToCage !== undefined
+        ? Boolean(node.boundToCage)
+        : Boolean(impEm?.boundToCage);
+    return {
+      emitter: {
+        ...DEFAULT_SANDSTORM_EMITTER,
+        ...(impEm || {}),
+        dimensions: impEm?.dimensions
+          ? ([...impEm.dimensions] as [number, number, number])
+          : ([...DEFAULT_SANDSTORM_EMITTER.dimensions] as [number, number, number]),
+        cageRotation: impEm?.cageRotation
+          ? ([...impEm.cageRotation] as [number, number, number])
+          : ([...DEFAULT_SANDSTORM_EMITTER.cageRotation] as [number, number, number]),
+        flowVelocity: impEm?.flowVelocity
+          ? ([...impEm.flowVelocity] as [number, number, number])
+          : ([...DEFAULT_SANDSTORM_EMITTER.flowVelocity] as [number, number, number]),
+        boundToCage: childBound,
+        radialVelocity:
+          node.radialVelocity !== undefined
+            ? node.radialVelocity
+            : impEm?.radialVelocity ?? DEFAULT_SANDSTORM_EMITTER.radialVelocity,
+      },
+      collision: {
+        ...DEFAULT_SANDSTORM_COLLISION,
+        ...(impCol || {}),
+        snapToGround: node.snapToGround ?? impCol?.snapToGround ?? false,
+      },
+      fluid: {
+        primaryColor: node.primaryColor || impFl?.primaryColor || DEFAULT_SANDSTORM_FLUID.primaryColor,
+        secondaryColor: node.secondaryColor || impFl?.secondaryColor || DEFAULT_SANDSTORM_FLUID.secondaryColor,
+        accentColor: node.accentColor || impFl?.accentColor || DEFAULT_SANDSTORM_FLUID.accentColor,
+        viscosity: impFl?.viscosity ?? DEFAULT_SANDSTORM_FLUID.viscosity,
+        glitchAmount: impFl?.glitchAmount ?? DEFAULT_SANDSTORM_FLUID.glitchAmount,
+        rainbowSprites: impFl?.rainbowSprites,
+      },
+      events: node.children || imported.events || null,
+      particleMesh:
+        imported.particleMesh === 'sprite' || imported.particleMesh === 'metaball'
+          ? imported.particleMesh
+          : rootState.particleMesh,
+    };
+  }
+
+  const def = findSandstormPreset(node.preset);
+  const childBound =
+    node.boundToCage !== undefined
+      ? Boolean(node.boundToCage)
+      : Boolean(def.emitter.boundToCage);
+  return {
+    emitter: {
+      ...DEFAULT_SANDSTORM_EMITTER,
+      ...def.emitter,
+      dimensions: def.emitter.dimensions
+        ? ([...def.emitter.dimensions] as [number, number, number])
+        : ([...DEFAULT_SANDSTORM_EMITTER.dimensions] as [number, number, number]),
+      cageRotation: def.emitter.cageRotation
+        ? ([...def.emitter.cageRotation] as [number, number, number])
+        : ([...DEFAULT_SANDSTORM_EMITTER.cageRotation] as [number, number, number]),
+      flowVelocity: def.emitter.flowVelocity
+        ? ([...def.emitter.flowVelocity] as [number, number, number])
+        : ([...DEFAULT_SANDSTORM_EMITTER.flowVelocity] as [number, number, number]),
+      boundToCage: childBound,
+      radialVelocity:
+        node.radialVelocity !== undefined
+          ? node.radialVelocity
+          : def.emitter.radialVelocity ?? DEFAULT_SANDSTORM_EMITTER.radialVelocity,
+    },
+    collision: {
+      ...DEFAULT_SANDSTORM_COLLISION,
+      ...(def.collision || {}),
+      snapToGround: node.snapToGround ?? def.collision?.snapToGround ?? false,
+    },
+    fluid: {
+      primaryColor: node.primaryColor || def.fluid.primaryColor || DEFAULT_SANDSTORM_FLUID.primaryColor,
+      secondaryColor: node.secondaryColor || def.fluid.secondaryColor || DEFAULT_SANDSTORM_FLUID.secondaryColor,
+      accentColor: node.accentColor || def.fluid.accentColor || DEFAULT_SANDSTORM_FLUID.accentColor,
+      viscosity: def.fluid.viscosity ?? DEFAULT_SANDSTORM_FLUID.viscosity,
+      glitchAmount: def.fluid.glitchAmount ?? DEFAULT_SANDSTORM_FLUID.glitchAmount,
+      rainbowSprites: def.fluid.rainbowSprites,
+    },
+    events: node.children || null,
+    particleMesh: rootState.particleMesh,
+  };
+}
+
 export class SandstormSimulationEngine {
   particles: SandstormParticle[] = [];
   debris: SandstormDebrisParticle[] = [];
+  activeChains: ActiveChainedSandstorm[] = [];
   private pendingSpawns: SandstormParticle[] = [];
   private rng = new SeededRng(9001);
   private nextId = 1;
@@ -438,6 +596,7 @@ export class SandstormSimulationEngine {
   reset(seed = Math.floor(Math.random() * 100000) + 1) {
     this.particles = [];
     this.debris = [];
+    this.activeChains = [];
     this.pendingSpawns = [];
     this.rng = new SeededRng(seed);
     this.emitAccum = 0;
@@ -466,7 +625,8 @@ export class SandstormSimulationEngine {
     inheritVel: [number, number, number] = [0, 0, 0],
     scaleMult = 1,
     targetList: SandstormParticle[] = this.particles,
-    particleMesh: 'metaball' | 'sprite' = 'metaball'
+    particleMesh: 'metaball' | 'sprite' = 'metaball',
+    chainId: string | null = null
   ): SandstormParticle | null {
     if (this.particles.length + this.pendingSpawns.length >= HARD_PARTICLE_CAP) return null;
 
@@ -569,6 +729,7 @@ export class SandstormSimulationEngine {
       bounces: 0,
       evolvedCollisionIds: new Set<string>(),
       depth,
+      chainId,
       isLeader,
       events: isLeader && events && depth < MAX_EVENT_DEPTH ? events : null,
       firedSpawn: false,
@@ -603,10 +764,15 @@ export class SandstormSimulationEngine {
     cb?: SandstormEventCallbacks
   ) {
     if (!node.enabled) return;
+    const spawnSource = rootState.events.advanced?.spawnSource ?? 'emitter';
+    const anchorToRoot = spawnSource === 'emitter';
+    const basePos: [number, number, number] = anchorToRoot
+      ? [rootState.origin[0], rootState.origin[1], rootState.origin[2]]
+      : [parent.x, parent.y, parent.z];
     const triggerPos: [number, number, number] = [
-      parent.x + node.offsetPos[0],
-      parent.y + node.offsetPos[1],
-      parent.z + node.offsetPos[2],
+      basePos[0] + node.offsetPos[0],
+      basePos[1] + node.offsetPos[1],
+      basePos[2] + node.offsetPos[2],
     ];
     cb?.onTrigger?.(kind, node, triggerPos);
 
@@ -617,37 +783,25 @@ export class SandstormSimulationEngine {
     if (node.sourceType === 'particle' || node.sourceType === 'vfx') return;
     if (parent.depth >= MAX_EVENT_DEPTH) return;
 
-    const def = findSandstormPreset(node.preset);
-    const childEmitter: SandstormEmitterConfig = {
-      ...rootState.emitter,
-      ...def.emitter,
-      radialVelocity:
-        node.radialVelocity !== undefined
-          ? node.radialVelocity
-          : def.emitter.radialVelocity ?? rootState.emitter.radialVelocity,
-    };
-    const childCollision: SandstormCollisionConfig = {
-      ...rootState.collision,
-      ...(def.collision || {}),
-      snapToGround: node.snapToGround ?? def.collision?.snapToGround ?? false,
-    };
+    const {
+      emitter: childEmitter,
+      collision: childCollision,
+      fluid: childFluid,
+      events: childEvents,
+      particleMesh: childMesh,
+    } = resolveChainedSandstormConfig(node, rootState);
     const childOrigin: [number, number, number] = [
-      parent.x + node.offsetPos[0],
-      childCollision.snapToGround ? 0.12 : parent.y + node.offsetPos[1],
-      parent.z + node.offsetPos[2],
+      basePos[0] + node.offsetPos[0],
+      childCollision.snapToGround ? 0.12 : basePos[1] + node.offsetPos[1],
+      basePos[2] + node.offsetPos[2],
     ];
-    const inheritVel: [number, number, number] = [
-      parent.vx * node.inheritedVelocity,
-      parent.vy * node.inheritedVelocity,
-      parent.vz * node.inheritedVelocity,
-    ];
-    const childFluid = {
-      primaryColor: node.primaryColor || def.fluid.primaryColor || rootState.fluid.primaryColor,
-      secondaryColor: node.secondaryColor || def.fluid.secondaryColor || rootState.fluid.secondaryColor,
-      accentColor: node.accentColor || def.fluid.accentColor || rootState.fluid.accentColor,
-      viscosity: def.fluid.viscosity ?? rootState.fluid.viscosity,
-      glitchAmount: def.fluid.glitchAmount ?? rootState.fluid.glitchAmount,
-    };
+    const inheritVel: [number, number, number] = anchorToRoot
+      ? [0, 0, 0]
+      : [
+          parent.vx * node.inheritedVelocity,
+          parent.vy * node.inheritedVelocity,
+          parent.vz * node.inheritedVelocity,
+        ];
 
     if (node.action === 'evolve') {
       // Evolve mutates parent's appearance slightly and spawns the evolved replacement stage
@@ -656,20 +810,77 @@ export class SandstormSimulationEngine {
       parent.accentColor = childFluid.accentColor;
     }
 
-    const count = Math.max(1, Math.min(80, Math.round(node.particleCount || 18)));
+    const isContinuous = !childEmitter.burstEnabled && childEmitter.emissionRate > 0;
+    if (isContinuous) {
+      const chainKey = anchorToRoot ? `emitter:${kind}:${node.id}` : `particle:${kind}:${node.id}:${parent.id}`;
+      const duration = Math.max(0.5, childEmitter.lifetime, rootState.emitter.lifetime);
+      const existing = this.activeChains.find((c) => c.key === chainKey);
+      if (existing) {
+        existing.origin = childOrigin;
+        existing.offsetPos = [...node.offsetPos] as [number, number, number];
+        existing.emitter = childEmitter;
+        existing.collision = childCollision;
+        existing.fluid = childFluid;
+        existing.events = childEvents;
+        existing.particleMesh = childMesh;
+        existing.scaleMult = node.scaleMultiplier || 1;
+        existing.duration = duration;
+        existing.age = 0;
+        existing.anchorToRoot = anchorToRoot;
+      } else if (this.activeChains.length < 24) {
+        this.activeChains.push({
+          key: chainKey,
+          nodeId: node.id,
+          emitter: childEmitter,
+          collision: childCollision,
+          fluid: childFluid,
+          events: childEvents,
+          particleMesh: childMesh,
+          origin: childOrigin,
+          offsetPos: [...node.offsetPos] as [number, number, number],
+          inheritVel,
+          scaleMult: node.scaleMultiplier || 1,
+          depth: parent.depth + 1,
+          anchorToRoot,
+          age: 0,
+          duration,
+          emitAccum: 0, // First streamed particle is seeded immediately below without dumping a full burst
+          leaderArmed: true,
+        });
+        // Seed the first streamed particle immediately so beams respond on frame 0
+        this.spawnFromConfig(
+          childEmitter,
+          childOrigin,
+          childFluid,
+          childCollision,
+          childEvents,
+          parent.depth + 1,
+          true,
+          inheritVel,
+          node.scaleMultiplier || 1,
+          this.pendingSpawns,
+          childMesh,
+          node.id
+        );
+      }
+      return;
+    }
+
+    const count = Math.max(1, Math.min(80, Math.round(node.particleCount || childEmitter.burstCount || 18)));
     for (let i = 0; i < count; i++) {
       this.spawnFromConfig(
         childEmitter,
         childOrigin,
         childFluid,
         childCollision,
-        node.children || null,
+        childEvents,
         parent.depth + 1,
         i === 0,
         inheritVel,
         node.scaleMultiplier || 1,
         this.pendingSpawns,
-        rootState.particleMesh
+        childMesh,
+        node.id
       );
     }
   }
@@ -799,6 +1010,53 @@ export class SandstormSimulationEngine {
       // Debris Physics removed from Sandstorm Collide tab
     } else if (wantsBurst) {
       this.pulseTimer += clampedDt;
+    }
+
+    // Stream continuous chained Sandstorm sub-emitters (preserves beam flow, location, and cage isolation)
+    if (this.activeChains.length > 0) {
+      const nextChains: ActiveChainedSandstorm[] = [];
+      const currentSpawnSource = state.events.advanced?.spawnSource ?? 'emitter';
+      for (const c of this.activeChains) {
+        c.age += clampedDt;
+        if (c.age >= c.duration) continue;
+        if (c.anchorToRoot && currentSpawnSource === 'emitter') {
+          c.origin = [
+            state.origin[0] + c.offsetPos[0],
+            c.collision.snapToGround ? 0.12 : state.origin[1] + c.offsetPos[1],
+            state.origin[2] + c.offsetPos[2],
+          ];
+        }
+        const rate = Math.max(1, c.emitter.emissionRate);
+        c.emitAccum += rate * clampedDt;
+        const toEmit = Math.min(20, Math.floor(c.emitAccum));
+        c.emitAccum -= toEmit;
+        const chainMax = Math.max(10, Math.min(HARD_PARTICLE_CAP, Math.round(c.emitter.particleAmount || 180)));
+        let activeChainCount = 0;
+        for (const ep of this.particles) {
+          if (ep.chainId === c.nodeId) activeChainCount++;
+        }
+        for (let i = 0; i < toEmit && activeChainCount < chainMax; i++) {
+          const makeLeader = c.leaderArmed && i === 0;
+          if (makeLeader) c.leaderArmed = false;
+          this.spawnFromConfig(
+            c.emitter,
+            c.origin,
+            c.fluid,
+            c.collision,
+            c.events,
+            c.depth,
+            makeLeader,
+            c.inheritVel,
+            c.scaleMult,
+            this.pendingSpawns,
+            c.particleMesh,
+            c.nodeId
+          );
+          activeChainCount++;
+        }
+        nextChains.push(c);
+      }
+      this.activeChains = nextChains;
     }
 
     // Update debris particles
@@ -941,7 +1199,20 @@ export class SandstormSimulationEngine {
         p.y += p.vy * clampedDt;
         p.z += p.vz * clampedDt;
 
-        // Bound To Cage (keep particle inside oriented bounding box)
+        // Sync live Bound To Cage state strictly for main Sandstorm particles only;
+        // chained Sandstorm particles keep their own independent cage settings.
+        if (p.depth === 0 && !p.chainId) {
+          p.boundToCage = Boolean(state.emitter.boundToCage);
+          p.cageDimensions[0] = state.emitter.dimensions[0];
+          p.cageDimensions[1] = state.emitter.dimensions[1];
+          p.cageDimensions[2] = state.emitter.dimensions[2];
+          const rootRot = state.emitter.cageRotation || [0, 0, 0];
+          p.cageRotation[0] = rootRot[0];
+          p.cageRotation[1] = rootRot[1];
+          p.cageRotation[2] = rootRot[2];
+        }
+
+        // Bound To Cage (keep particle inside its own oriented bounding box)
         if (p.boundToCage) {
           const [lx, ly, lz] = inverseRotateEulerXYZ(
             p.x - p.centerX,

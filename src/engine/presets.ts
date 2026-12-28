@@ -1058,6 +1058,7 @@ export function createInitialProjectState(): ParticleProjectState {
         triggerAtDistance: 0,
         killOnCollision: false,
         chainChildOnEvolve: true,
+        spawnSource: 'emitter',
       },
     },
     location: {

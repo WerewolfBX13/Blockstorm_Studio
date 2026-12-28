@@ -23,7 +23,10 @@ import {
   renameSandstormIdentifier,
   updateCustomMeshHandleFree3D,
 } from './sandstormPresets';
-import { SandstormSimulationEngine } from './sandstormKinematics';
+import {
+  SandstormSimulationEngine,
+  resolveChainedSandstormConfig,
+} from './sandstormKinematics';
 import {
   generateSandstormModJson,
   generateSandstormSnowstormJson,
@@ -847,6 +850,245 @@ test('chained Vanilla particle and Blockstorm VFX nodes invoke onTrigger with wo
   assert.equal(parsed.events.atSpawn.length, 2);
   assert.equal(parsed.events.atSpawn[0].sourceType, 'particle');
   assert.equal(parsed.events.atSpawn[1].sourceType, 'vfx');
+});
+
+test('boundToCage applies strictly to main Sandstorm or chained Sandstorms bound to their own cages', () => {
+  // 1. Main boundToCage = true must NOT bind an unbound built-in chained Sandstorm
+  const engine = new SandstormSimulationEngine();
+  engine.reset(77);
+  const state = createInitialSandstormState();
+  state.origin = [0, 2, 0];
+  state.emitter = {
+    ...state.emitter,
+    shape: 'box',
+    dimensions: [0.8, 0.8, 0.8],
+    boundToCage: true,
+    cageRotation: [0, 35, 0],
+    disableAllMotion: false,
+    truncateEnabled: false,
+    flowVelocity: [0, 0, 0],
+    radialVelocity: 0,
+    gravity: 0,
+    spread: 0,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 2,
+    emissionRate: 0,
+    lifetime: 2.5,
+  };
+  state.collision = { ...state.collision, collideWith: 'none', stopOnCollision: false };
+  state.events = {
+    ...createEmptySandstormEvents(),
+    atSpawn: [
+      {
+        id: 'chain-free',
+        name: 'Free_Chain',
+        action: 'spawnParticle',
+        preset: 'Explosion',
+        sourceType: 'builtin',
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 16,
+      },
+    ],
+  };
+
+  // Verify resolved config does not inherit main boundToCage or cageRotation
+  const resolvedFree = resolveChainedSandstormConfig(state.events.atSpawn[0], state);
+  assert.equal(resolvedFree.emitter.boundToCage, false);
+  assert.deepEqual(resolvedFree.emitter.cageRotation, [0, 0, 0]);
+
+  for (let i = 0; i < 25; i++) {
+    engine.step(0.04, state, true, 'once');
+  }
+
+  const mainParticles = engine.particles.filter((p) => p.depth === 0 && p.chainId === null);
+  const chainParticles = engine.particles.filter((p) => p.depth > 0 && p.chainId === 'chain-free');
+  assert.ok(mainParticles.length > 0, 'Expected main particles');
+  assert.ok(chainParticles.length > 0, 'Expected chained Sandstorm particles');
+  assert.ok(mainParticles.every((p) => p.boundToCage === true));
+  assert.ok(chainParticles.every((p) => p.boundToCage === false));
+  // Chained Explosion particles must escape far beyond the 0.8x0.8x0.8 main cage diagonal (~0.69)
+  assert.ok(
+    chainParticles.some((p) => Math.hypot(p.x - state.origin[0], p.y - state.origin[1], p.z - state.origin[2]) > 1.2),
+    'Unbound chained Sandstorm particles must escape main Sandstorm cage'
+  );
+
+  // 2. Imported Sandstorm chain with its own boundToCage = true must stay clamped inside ITS OWN cage
+  //    even while main Sandstorm has boundToCage = false.
+  const importedChain = createInitialSandstormState();
+  importedChain.events = createEmptySandstormEvents();
+  importedChain.emitter = {
+    ...importedChain.emitter,
+    shape: 'box',
+    dimensions: [1.0, 1.0, 1.0],
+    boundToCage: true,
+    cageRotation: [0, 0, 0],
+    flowVelocity: [14, 12, 14],
+    radialVelocity: 8,
+    gravity: -10,
+  };
+
+  const impEngine = new SandstormSimulationEngine();
+  impEngine.reset(123);
+  const mainFree = createInitialSandstormState();
+  mainFree.origin = [0, 2, 0];
+  mainFree.emitter = {
+    ...mainFree.emitter,
+    dimensions: [0.6, 0.6, 0.6],
+    boundToCage: false,
+    flowVelocity: [10, 0, 0],
+    gravity: 0,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 1,
+    emissionRate: 0,
+    lifetime: 2.5,
+  };
+  mainFree.collision = { ...mainFree.collision, collideWith: 'none', stopOnCollision: false };
+  mainFree.events = {
+    ...createEmptySandstormEvents(),
+    atSpawn: [
+      {
+        id: 'chain-bound-imp',
+        name: 'Bound_Imported',
+        action: 'spawnParticle',
+        preset: 'Sparkle',
+        sourceType: 'imported',
+        importedIdentifier: 'sandstorm:bound_child',
+        importedConfig: importedChain,
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [3, 0, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 12,
+      },
+    ],
+  };
+
+  for (let i = 0; i < 20; i++) {
+    impEngine.step(0.04, mainFree, true, 'once');
+  }
+
+  const impMain = impEngine.particles.filter((p) => p.depth === 0 && p.chainId === null);
+  const impChildren = impEngine.particles.filter((p) => p.chainId === 'chain-bound-imp');
+  assert.ok(impMain.length > 0 && impChildren.length > 0);
+  assert.ok(impMain.every((p) => p.boundToCage === false));
+  assert.ok(impChildren.every((p) => p.boundToCage === true));
+  for (const p of impChildren) {
+    assert.ok(Math.abs(p.x - p.centerX) <= 0.52, `Imported chained particle escaped its own X cage: ${p.x - p.centerX}`);
+    assert.ok(Math.abs(p.y - p.centerY) <= 0.52, `Imported chained particle escaped its own Y cage: ${p.y - p.centerY}`);
+    assert.ok(Math.abs(p.z - p.centerZ) <= 0.52, `Imported chained particle escaped its own Z cage: ${p.z - p.centerZ}`);
+  }
+  // Toggling main boundToCage live must update ONLY main particles, never chained particles
+  mainFree.emitter = { ...mainFree.emitter, boundToCage: true };
+  impEngine.step(0.02, mainFree, true, 'once');
+  assert.equal(impMain[0].boundToCage, true);
+  assert.equal(impChildren[0].boundToCage, true);
+  mainFree.emitter = { ...mainFree.emitter, boundToCage: false };
+  impEngine.step(0.02, mainFree, true, 'once');
+  assert.equal(impMain[0].boundToCage, false);
+  assert.equal(impChildren[0].boundToCage, true, 'Main toggle must not release cage-bound chained Sandstorm');
+
+  // 3. Explicit node.boundToCage round-trips cleanly through Mod JSON export/import
+  mainFree.events.atSpawn[0].boundToCage = true;
+  const exported = generateSandstormModJson(mainFree);
+  const parsed = parseSandstormModJson(JSON.stringify(exported));
+  assert.equal(parsed.events.atSpawn[0].boundToCage, true);
+});
+
+test('Sandstorm spawnSource From Emitter streams chained beams from origin instead of bursting from particles', () => {
+  // 1. From Emitter: chained Beam registers in activeChains, seeds 1 particle (not a burst of 18), and stays at root origin
+  const emEngine = new SandstormSimulationEngine();
+  emEngine.reset(42);
+  const emState = createInitialSandstormState();
+  emState.origin = [2, 3, -1];
+  emState.emitter = {
+    ...emState.emitter,
+    flowVelocity: [15, 0, 0],
+    gravity: 0,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 1,
+    emissionRate: 0,
+    lifetime: 2.0,
+  };
+  emState.collision = { ...emState.collision, collideWith: 'none', stopOnCollision: false };
+  emState.events = {
+    ...createEmptySandstormEvents(),
+    atLifetime: [
+      {
+        id: 'beam-chain',
+        name: 'Beam_Chain',
+        action: 'spawnParticle',
+        preset: 'Beam',
+        sourceType: 'builtin',
+        enabled: true,
+        delaySec: 0,
+        triggerPoint: 0.15,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 1.0,
+        scaleMultiplier: 1,
+        particleCount: 18,
+      },
+    ],
+    advanced: { expireOnContact: false, triggerOnBounceCount: 0, spawnSource: 'emitter' },
+  };
+
+  let triggerPos: [number, number, number] | undefined;
+  let beamCountAtTrigger: number | undefined;
+  for (let i = 0; i < 12; i++) {
+    emEngine.step(0.04, emState, true, 'once', {
+      onTrigger: (_k, _n, wp) => {
+        triggerPos = wp;
+      },
+    });
+    if (triggerPos && beamCountAtTrigger === undefined) {
+      beamCountAtTrigger = emEngine.particles.filter((p) => p.chainId === 'beam-chain').length;
+    }
+  }
+  assert.ok(triggerPos, 'Chained Beam should fire onTrigger');
+  assert.deepEqual(triggerPos, [2, 3, -1], 'From Emitter must anchor chained Beam at root origin');
+  assert.ok(emEngine.activeChains.length >= 1, 'Continuous chained Beam must stream via activeChains');
+  assert.equal(beamCountAtTrigger, 1, `Trigger frame must seed 1 streamed particle, not a burst (got ${beamCountAtTrigger})`);
+  const beamParticles = emEngine.particles.filter((p) => p.chainId === 'beam-chain');
+  assert.ok(
+    beamParticles.length > (beamCountAtTrigger ?? 0),
+    `Expected continuous stream to emit more particles after trigger (got ${beamParticles.length})`
+  );
+  assert.ok(
+    beamParticles.every((p) => Math.abs(p.centerX - 2) < 0.01 && Math.abs(p.centerY - 3) < 0.01 && Math.abs(p.centerZ + 1) < 0.01),
+    'From Emitter chained beam center must stay locked to emitter origin'
+  );
+
+  // 2. From Particles: triggerPos follows the moving parent particle instead of root origin
+  const ptEngine = new SandstormSimulationEngine();
+  ptEngine.reset(42);
+  const ptState = {
+    ...emState,
+    events: {
+      ...emState.events,
+      advanced: { expireOnContact: false, triggerOnBounceCount: 0, spawnSource: 'particles' as const },
+    },
+  };
+  let ptTriggerPos: [number, number, number] | undefined;
+  for (let i = 0; i < 12; i++) {
+    ptEngine.step(0.04, ptState, true, 'once', {
+      onTrigger: (_k, _n, wp) => {
+        ptTriggerPos = wp;
+      },
+    });
+  }
+  assert.ok(ptTriggerPos && ptTriggerPos[0] > 3.0, `From Particles must spawn at moved particle position (got ${JSON.stringify(ptTriggerPos)})`);
+
+  // 3. Round-trip spawnSource through Mod JSON
+  const exported = generateSandstormModJson(ptState);
+  const parsed = parseSandstormModJson(JSON.stringify(exported));
+  assert.equal(parsed.events.advanced.spawnSource, 'particles');
 });
 
 

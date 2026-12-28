@@ -628,28 +628,55 @@ const TriggerNodeCard: React.FC<TriggerNodeCardProps> = ({
             )}
 
             {node.action !== 'playSfx' && (
-              <div className="flex items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center gap-2">
-                  <span className="text-slate-300">Snap to Ground</span>
-                  <AmberYesNoSwitch
-                    id={`ss-node-snap-${node.id}`}
-                    label={`${node.name} snap to ground`}
-                    value={Boolean(node.snapToGround)}
-                    compact
-                    onChange={(next) =>
-                      onUpdate(node.id, (n) => ({ ...n, snapToGround: next }))
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-300">Snap to Ground</span>
+                    <AmberYesNoSwitch
+                      id={`ss-node-snap-${node.id}`}
+                      label={`${node.name} snap to ground`}
+                      value={Boolean(node.snapToGround)}
+                      compact
+                      onChange={(next) =>
+                        onUpdate(node.id, (n) => ({ ...n, snapToGround: next }))
+                      }
+                    />
+                  </div>
+                  <input
+                    type="color"
+                    aria-label={`${node.name} tint color`}
+                    value={node.primaryColor || '#f59e0b'}
+                    onChange={(e) =>
+                      onUpdate(node.id, (n) => ({ ...n, primaryColor: e.target.value }))
                     }
+                    className="w-7 h-5 bg-transparent border border-white/15 rounded cursor-pointer p-0"
                   />
                 </div>
-                <input
-                  type="color"
-                  aria-label={`${node.name} tint color`}
-                  value={node.primaryColor || '#f59e0b'}
-                  onChange={(e) =>
-                    onUpdate(node.id, (n) => ({ ...n, primaryColor: e.target.value }))
-                  }
-                  className="w-7 h-5 bg-transparent border border-white/15 rounded cursor-pointer p-0"
-                />
+                {node.sourceType !== 'particle' && node.sourceType !== 'vfx' && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-300">Bound To Cage</span>
+                    <AmberYesNoSwitch
+                      id={`ss-node-bound-${node.id}`}
+                      label={`${node.name} bound to cage`}
+                      guide={`${node.name} Bound To Cage | Keeps only this chained Sandstorm inside its own cage, independent of the main Sandstorm.`}
+                      value={
+                        node.boundToCage !== undefined
+                          ? node.boundToCage
+                          : Boolean(
+                              (
+                                node.importedConfig as
+                                  | { emitter?: { boundToCage?: boolean } }
+                                  | undefined
+                              )?.emitter?.boundToCage
+                            )
+                      }
+                      compact
+                      onChange={(next) =>
+                        onUpdate(node.id, (n) => ({ ...n, boundToCage: next }))
+                      }
+                    />
+                  </div>
+                )}
               </div>
             )}
 
@@ -896,6 +923,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           sourceType: 'builtin',
           preset: val as SandstormCorePresetName,
           name: val,
+          boundToCage: undefined,
           importedIdentifier: undefined,
           importedConfig: undefined,
         });
@@ -905,6 +933,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           action: 'spawnParticle',
           sourceType: 'vfx',
           name: val,
+          boundToCage: undefined,
           importedIdentifier: undefined,
           importedConfig: undefined,
         });
@@ -914,6 +943,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           action: 'spawnParticle',
           sourceType: 'particle',
           name: val,
+          boundToCage: undefined,
           importedIdentifier: undefined,
           importedConfig: undefined,
         });
@@ -923,6 +953,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           enabled: true,
           action: 'spawnParticle',
           sourceType: 'vfx',
+          boundToCage: undefined,
           importedIdentifier: val,
           importedConfig: libCfg ?? undefined,
           name: libCfg?.identifier.split(':').pop() || val,
@@ -933,6 +964,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           enabled: true,
           action: 'spawnParticle',
           sourceType: 'particle',
+          boundToCage: undefined,
           importedIdentifier: val,
           importedConfig: libCfg ?? undefined,
           name: libCfg?.identifier.split(':').pop() || val,
@@ -998,6 +1030,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               action: 'evolve',
               sourceType: 'imported',
               preset: parsedSs.preset,
+              boundToCage: undefined,
               importedIdentifier: parsedSs.identifier,
               importedConfig: parsedSs,
               name: parsedSs.identifier.split(':').pop() || parsedSs.preset,
@@ -1573,8 +1606,8 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   <AmberYesNoSwitch
                     id="ss-bound-to-cage"
                     label="Bound To Cage"
-                    description="Keeps particles clamped inside the cage's bounding box."
-                    guide="Bound To Cage | Keeps spawned particles clamped inside the rotated bounding box walls."
+                    description="Keeps only this main Sandstorm inside its cage; chained Sandstorms use their own cage setting."
+                    guide="Bound To Cage | Keeps only the current Sandstorm clamped inside its rotated bounding box walls (does not force unbound chained Sandstorms)."
                     value={state.emitter.boundToCage}
                     onChange={(next) => setEmitter({ boundToCage: next })}
                   />
@@ -2537,6 +2570,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                       action: 'evolve',
                                       preset: 'Sparkle',
                                       name: 'Sparkle',
+                                      boundToCage: undefined,
                                       importedIdentifier: undefined,
                                       importedConfig: undefined,
                                     })
@@ -2611,6 +2645,36 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                             )}
                           </div>
                         )}
+                        {node?.enabled &&
+                          node.action !== 'playSfx' &&
+                          node.sourceType !== 'particle' &&
+                          node.sourceType !== 'vfx' && (
+                            <div className="pl-2 flex items-center justify-between gap-2 pt-0.5">
+                              <span className="text-[10.5px] text-slate-400">
+                                Chain Bound To Cage
+                              </span>
+                              <AmberYesNoSwitch
+                                id={`ss-ev-${kind}-bound-${rowIdx}`}
+                                label={`${meta.label} Spawn VFX ${rowIdx + 1} Bound To Cage`}
+                                guide={`${meta.label} Chain Bound To Cage | Keeps only this chained Sandstorm inside its own cage, separate from the main Sandstorm.`}
+                                value={
+                                  node.boundToCage !== undefined
+                                    ? node.boundToCage
+                                    : Boolean(
+                                        (
+                                          node.importedConfig as
+                                            | { emitter?: { boundToCage?: boolean } }
+                                            | undefined
+                                        )?.emitter?.boundToCage
+                                      )
+                                }
+                                compact
+                                onChange={(v) =>
+                                  upsertSpawnVfxNode(kind, nodeId, { boundToCage: v })
+                                }
+                              />
+                            </div>
+                          )}
                       </div>
                     ))}
 
@@ -2722,6 +2786,65 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               {/* Advanced Events */}
               <div className="space-y-3 pt-3 border-t border-white/10">
                 <h3 className="text-xs font-semibold text-slate-100">Advanced Events</h3>
+                <div className="bg-[#121418] border border-white/10 rounded-md p-2.5 space-y-1.5">
+                  <div className="text-[11px] font-medium text-slate-200">Chain Spawn Origin</div>
+                  <div
+                    role="group"
+                    aria-label="Chain Spawn Origin"
+                    className="grid grid-cols-2 gap-1 p-0.5 rounded bg-[#0c0e12] border border-white/10"
+                  >
+                    <button
+                      type="button"
+                      id="ss-spawn-source-emitter"
+                      aria-pressed={(advanced.spawnSource ?? 'emitter') === 'emitter'}
+                      data-guide="From Emitter | Spawns chained beams and particles continuously from the emitter origin so location and orbit stay intact."
+                      onClick={() =>
+                        onChangeState((p) => ({
+                          ...p,
+                          events: {
+                            ...p.events,
+                            advanced: {
+                              ...(p.events.advanced ?? DEFAULT_SANDSTORM_ADVANCED_EVENTS),
+                              spawnSource: 'emitter',
+                            },
+                          },
+                        }))
+                      }
+                      className={`py-1 px-2 text-[10.5px] font-semibold rounded cursor-pointer transition-colors ${
+                        (advanced.spawnSource ?? 'emitter') === 'emitter'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      From Emitter
+                    </button>
+                    <button
+                      type="button"
+                      id="ss-spawn-source-particles"
+                      aria-pressed={advanced.spawnSource === 'particles'}
+                      data-guide="From Particles | Spawns chained effects directly from each triggering particle's moving position."
+                      onClick={() =>
+                        onChangeState((p) => ({
+                          ...p,
+                          events: {
+                            ...p.events,
+                            advanced: {
+                              ...(p.events.advanced ?? DEFAULT_SANDSTORM_ADVANCED_EVENTS),
+                              spawnSource: 'particles',
+                            },
+                          },
+                        }))
+                      }
+                      className={`py-1 px-2 text-[10.5px] font-semibold rounded cursor-pointer transition-colors ${
+                        advanced.spawnSource === 'particles'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      From Particles
+                    </button>
+                  </div>
+                </div>
                 <div className="bg-[#121418] border border-white/10 rounded-md px-3">
                   <AmberYesNoSwitch
                     id="ss-expire-on-contact"

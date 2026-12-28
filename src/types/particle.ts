@@ -226,6 +226,7 @@ export interface ParticleEventsConfig {
     triggerAtDistance: number; // 0 = off, 0.5..20 blocks
     killOnCollision: boolean;
     chainChildOnEvolve: boolean;
+    spawnSource?: 'emitter' | 'particles';
   };
 }
 

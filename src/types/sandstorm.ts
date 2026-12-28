@@ -185,12 +185,16 @@ export interface SandstormTriggerNode {
   accentColor?: string;
   radialVelocity?: number;
   snapToGround?: boolean;
+  boundToCage?: boolean;
   children?: SandstormEventsConfig;
 }
+
+export type SandstormEventSpawnSource = 'emitter' | 'particles';
 
 export interface SandstormAdvancedEventsConfig {
   expireOnContact: boolean;
   triggerOnBounceCount: number; // 0 disables bounce count filtering; 1..999 triggers on Nth bounce
+  spawnSource?: SandstormEventSpawnSource; // 'emitter' preserves origin/orbit/beams; 'particles' spawns from triggering particles
 }
 
 export interface SandstormEventsConfig {

@@ -984,3 +984,36 @@ test('Particle Amount unlocks up to 10000 and Initial/End Size interpolates acro
   assert.equal(externalLerp.emission.endSize, 1);
 });
 
+test('Chained Vanilla continuous orbiting beam streams smoothly and preserves orbit location', () => {
+  const engine = new ParticleSimulationEngine();
+  engine.reset(55);
+  const env = createInitialProjectState();
+  const beamCfg = applyPreset(createInitialProjectState(), 'Beam');
+  beamCfg.emission.burst = false;
+  beamCfg.location = {
+    ...beamCfg.location,
+    orbitAroundOrigin: true,
+    orbitRadius: 2.0,
+    orbitSpeed: 3.5,
+  };
+
+  engine.spawnVfxBurstAt(0, 2, 0, env, 'Beam', beamCfg, 20, undefined, undefined, {
+    mode: 'auto',
+    key: 'ss:atSpawn:beam-test',
+    useConfigLocation: true,
+  });
+
+  // Immediately after trigger, only 1 streamed particle (not a 20-particle burst)
+  assert.equal(engine.particles.length, 1, 'Continuous chained Beam must seed 1 streamed particle instead of bursting');
+  assert.equal(engine.activeChainedEmitters.length, 1, 'Continuous chained Beam must register in activeChainedEmitters');
+
+  const firstOriginX = engine.particles[0].originX;
+  for (let i = 0; i < 12; i++) {
+    engine.step(0.05, env, undefined, undefined, undefined, { emitRoot: false });
+  }
+
+  assert.ok(engine.particles.length > 3, `Expected streamed Beam particles over time, got ${engine.particles.length}`);
+  const movedOrbit = engine.particles.some((p) => Math.abs(p.originX - firstOriginX) > 0.25);
+  assert.ok(movedOrbit, 'Chained orbiting Vanilla Beam must advance its orbit origin across frames');
+});
+

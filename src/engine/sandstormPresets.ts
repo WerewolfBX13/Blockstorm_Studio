@@ -287,6 +287,7 @@ export function createDefaultSandstormTexture(): TextureSettings {
 export const DEFAULT_SANDSTORM_ADVANCED_EVENTS: SandstormAdvancedEventsConfig = {
   expireOnContact: false,
   triggerOnBounceCount: 0,
+  spawnSource: 'emitter',
 };
 
 export function createEmptySandstormEvents(): SandstormEventsConfig {

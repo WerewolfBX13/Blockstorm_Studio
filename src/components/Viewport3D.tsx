@@ -1984,6 +1984,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               const tz = worldPos ? worldPos[2] : curSS.origin[2] + node.offsetPos[2];
 
               if (node.sourceType === 'particle') {
+                const spawnSrc = curSS.events.advanced?.spawnSource ?? 'emitter';
                 const importedCfg =
                   (node.importedConfig as ParticleProjectState | undefined) ||
                   (node.importedIdentifier ? libraryRef.current[node.importedIdentifier] : undefined);
@@ -1996,7 +1997,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                   importedCfg,
                   Math.max(1, node.particleCount || 18),
                   undefined,
-                  libraryRef.current
+                  libraryRef.current,
+                  {
+                    mode: 'auto',
+                    key: `ss:${kind}:${node.id}`,
+                    useConfigLocation: spawnSrc === 'emitter',
+                  }
                 );
                 return;
               }

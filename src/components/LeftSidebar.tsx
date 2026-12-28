@@ -1604,6 +1604,65 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   className="accent-sky-500"
                 />
               </label>
+              <div className="space-y-1.5 pt-1">
+                <span className="text-[11px] font-medium text-slate-200 block">
+                  Chain Spawn Origin
+                </span>
+                <div
+                  role="group"
+                  aria-label="Vanilla Chain Spawn Origin"
+                  className="grid grid-cols-2 gap-1 p-0.5 rounded bg-[#0c0e12] border border-white/10"
+                >
+                  <button
+                    type="button"
+                    id="vanilla-spawn-source-emitter"
+                    aria-pressed={(state.events.advanced.spawnSource ?? 'emitter') === 'emitter'}
+                    onClick={() =>
+                      onChangeState((p) => ({
+                        ...p,
+                        events: {
+                          ...p.events,
+                          advanced: {
+                            ...p.events.advanced,
+                            spawnSource: 'emitter',
+                          },
+                        },
+                      }))
+                    }
+                    className={`py-1 px-2 text-[10.5px] font-semibold rounded cursor-pointer transition-colors ${
+                      (state.events.advanced.spawnSource ?? 'emitter') === 'emitter'
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    From Emitter
+                  </button>
+                  <button
+                    type="button"
+                    id="vanilla-spawn-source-particles"
+                    aria-pressed={state.events.advanced.spawnSource === 'particles'}
+                    onClick={() =>
+                      onChangeState((p) => ({
+                        ...p,
+                        events: {
+                          ...p.events,
+                          advanced: {
+                            ...p.events.advanced,
+                            spawnSource: 'particles',
+                          },
+                        },
+                      }))
+                    }
+                    className={`py-1 px-2 text-[10.5px] font-semibold rounded cursor-pointer transition-colors ${
+                      state.events.advanced.spawnSource === 'particles'
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    From Particles
+                  </button>
+                </div>
+              </div>
               <label className="flex items-center justify-between text-xs text-slate-200 cursor-pointer">
                 <span>Inherit Velocity on Evolve</span>
                 <input

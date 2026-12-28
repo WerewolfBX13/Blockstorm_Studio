@@ -285,8 +285,24 @@ export function resolveEventChildConfig(
   };
 }
 
+export interface ActiveChainedParticleEmitter {
+  key: string;
+  anchorX: number;
+  anchorY: number;
+  anchorZ: number;
+  config: ParticleProjectState;
+  age: number;
+  duration: number;
+  spawnAccumulator: number;
+  orbitAngle: number;
+  depth: number;
+  useConfigLocation: boolean;
+  baseVel?: { vx: number; vy: number; vz: number };
+}
+
 export class ParticleSimulationEngine {
   particles: SimParticle[] = [];
+  activeChainedEmitters: ActiveChainedParticleEmitter[] = [];
   private nextId = 1;
   private spawnAccumulator = 0;
   private cycleElapsed = 0;
@@ -299,6 +315,7 @@ export class ParticleSimulationEngine {
 
   reset(seed = 1337) {
     this.particles = [];
+    this.activeChainedEmitters = [];
     this.spawnAccumulator = 0;
     this.cycleElapsed = 0;
     this.lastDirectionIndex = -1;
@@ -936,7 +953,8 @@ export class ParticleSimulationEngine {
     depth = 1,
     parentConfig?: ParticleProjectState,
     callbacks?: SimulationCallbacks,
-    library?: Record<string, ParticleProjectState>
+    library?: Record<string, ParticleProjectState>,
+    options?: { preserveLocation?: boolean; orbitAngle?: number }
   ) {
     if (depth > MAX_CHAIN_DEPTH || this.particles.length >= 10000) return;
 
@@ -956,19 +974,35 @@ export class ParticleSimulationEngine {
       );
     }
 
+    const preserveLoc = Boolean(options?.preserveLocation);
+    let ox = x;
+    let oy = y;
+    let oz = z;
+    if (preserveLoc && childConfig.location.orbitAroundOrigin) {
+      const [dx, dy, dz] = computeOrbitOffset(
+        options?.orbitAngle ?? this.orbitAngle,
+        childConfig.location.orbitRadius,
+        childConfig.location.orbitStyle,
+        childConfig.location.orbitWave
+      );
+      ox += dx;
+      oy += dy;
+      oz += dz;
+    }
+
     const toSpawn = Math.min(count, 10000 - this.particles.length);
 
     for (let i = 0; i < toSpawn; i++) {
       const { lx, ly, lz, vx, vy, vz } = this.computeLocalOffsetAndVelocity(childConfig);
-      const scaleOffset = childConfig.emitterShape === 'point' ? 0.25 : 0.4;
+      const scaleOffset = preserveLoc ? 1.0 : childConfig.emitterShape === 'point' ? 0.25 : 0.4;
       const p: SimParticle = {
         id: this.nextId++,
-        x: x + lx * scaleOffset,
-        y: y + ly * scaleOffset,
-        z: z + lz * scaleOffset,
-        originX: x,
-        originY: y,
-        originZ: z,
+        x: ox + lx * scaleOffset,
+        y: oy + ly * scaleOffset,
+        z: oz + lz * scaleOffset,
+        originX: ox,
+        originY: oy,
+        originZ: oz,
         vx: vx + (baseVel ? baseVel.vx * 0.35 : 0),
         vy: vy + (baseVel ? baseVel.vy * 0.35 : 0),
         vz: vz + (baseVel ? baseVel.vz * 0.35 : 0),
@@ -1010,6 +1044,114 @@ export class ParticleSimulationEngine {
     }
   }
 
+  /**
+   * Registers or refreshes a continuous chained Vanilla particle emitter so beams,
+   * spirals, vortexes, and orbiting particles stream smoothly with their real location
+   * and orbit instead of dumping in bursts.
+   */
+  spawnChainedParticleEmitter(
+    anchorX: number,
+    anchorY: number,
+    anchorZ: number,
+    eventRef: EventImportRef | FlowPresetName | undefined,
+    parentConfig: ParticleProjectState,
+    callbacks?: SimulationCallbacks,
+    library?: Record<string, ParticleProjectState>,
+    options?: {
+      key?: string;
+      depth?: number;
+      useConfigLocation?: boolean;
+      baseVel?: { vx: number; vy: number; vz: number };
+      burstCount?: number;
+    }
+  ) {
+    const depth = options?.depth ?? 1;
+    if (depth > MAX_CHAIN_DEPTH || this.particles.length >= 10000) return;
+
+    const childConfig =
+      eventRef && typeof eventRef === 'object'
+        ? resolveEventChildConfig(eventRef, parentConfig, library)
+        : resolveEventChildConfig(
+            {
+              enabled: true,
+              name: typeof eventRef === 'string' ? eventRef : 'Sparkle Burst',
+              sourceType: 'builtin',
+              presetRef: (typeof eventRef === 'string' ? eventRef : 'Sparkle Burst') as FlowPresetName,
+            },
+            parentConfig,
+            library
+          );
+
+    const useConfigLocation = options?.useConfigLocation ?? true;
+    const isContinuous = !childConfig.emission.burst;
+
+    if (!isContinuous) {
+      this.spawnChildBurst(
+        anchorX,
+        anchorY,
+        anchorZ,
+        { enabled: true, name: childConfig.identifier, sourceType: 'imported', importedConfig: childConfig },
+        options?.burstCount ?? Math.max(1, Math.round(childConfig.emission.burstCount || 8)),
+        options?.baseVel,
+        depth,
+        parentConfig,
+        callbacks,
+        library,
+        { preserveLocation: useConfigLocation }
+      );
+      return;
+    }
+
+    const key =
+      options?.key ||
+      `chain:${childConfig.identifier}:${anchorX.toFixed(1)},${anchorY.toFixed(1)},${anchorZ.toFixed(1)}`;
+    const duration = Math.max(0.6, childConfig.emission.particleLifetime, parentConfig.emission.particleLifetime);
+    const existing = this.activeChainedEmitters.find((e) => e.key === key);
+    if (existing) {
+      existing.anchorX = anchorX;
+      existing.anchorY = anchorY;
+      existing.anchorZ = anchorZ;
+      existing.config = childConfig;
+      existing.duration = duration;
+      existing.age = 0;
+      existing.useConfigLocation = useConfigLocation;
+      existing.baseVel = options?.baseVel;
+      return;
+    }
+    if (this.activeChainedEmitters.length >= 16) return;
+
+    const entry: ActiveChainedParticleEmitter = {
+      key,
+      anchorX,
+      anchorY,
+      anchorZ,
+      config: childConfig,
+      age: 0,
+      duration,
+      spawnAccumulator: 0,
+      orbitAngle: this.orbitAngle,
+      depth,
+      useConfigLocation,
+      baseVel: options?.baseVel,
+    };
+    this.activeChainedEmitters.push(entry);
+
+    // Emit the initial streamed particle immediately at full scale with location/orbit intact
+    this.spawnChildBurst(
+      anchorX,
+      anchorY,
+      anchorZ,
+      { enabled: true, name: childConfig.identifier, sourceType: 'imported', importedConfig: childConfig },
+      1,
+      options?.baseVel,
+      depth,
+      parentConfig,
+      callbacks,
+      library,
+      { preserveLocation: useConfigLocation, orbitAngle: entry.orbitAngle }
+    );
+  }
+
   private evolveParticleInPlace(
     p: SimParticle,
     eventRef: EventImportRef,
@@ -1044,27 +1186,26 @@ export class ParticleSimulationEngine {
     importedConfig?: ParticleProjectState,
     count = 10,
     callbacks?: SimulationCallbacks,
-    library?: Record<string, ParticleProjectState>
+    library?: Record<string, ParticleProjectState>,
+    options?: { mode?: 'auto' | 'burst'; key?: string; useConfigLocation?: boolean }
   ) {
-    if (importedConfig) {
-      this.spawnChildBurst(
-        x,
-        y,
-        z,
-        {
+    const ref: EventImportRef | FlowPresetName = importedConfig
+      ? {
           enabled: true,
           name: importedConfig.identifier || presetName,
           sourceType: 'imported',
           importedIdentifier: importedConfig.identifier,
           importedConfig,
-        },
-        count,
-        undefined,
-        1,
-        envState,
-        callbacks,
-        library
-      );
+        }
+      : ((presetName as FlowPresetName) || 'Sparkle Burst');
+
+    if (options?.mode === 'auto') {
+      this.spawnChainedParticleEmitter(x, y, z, ref, envState, callbacks, library, {
+        key: options.key,
+        depth: 1,
+        useConfigLocation: options.useConfigLocation ?? true,
+        burstCount: count,
+      });
       return;
     }
 
@@ -1072,13 +1213,14 @@ export class ParticleSimulationEngine {
       x,
       y,
       z,
-      (presetName as FlowPresetName) || 'Sparkle Burst',
+      ref,
       count,
       undefined,
       1,
       envState,
       callbacks,
-      library
+      library,
+      { preserveLocation: Boolean(options?.useConfigLocation) }
     );
   }
 
@@ -1137,18 +1279,32 @@ export class ParticleSimulationEngine {
             if (!created) break;
             if (state.events.atSpawn.spawnParticle.enabled && childBursts < 30) {
               childBursts++;
-              this.spawnChildBurst(
-                created.x,
-                created.y,
-                created.z,
-                state.events.atSpawn.spawnParticle,
-                2,
-                undefined,
-                1,
-                state,
-                callbacks,
-                library
-              );
+              if ((state.events.advanced.spawnSource ?? 'emitter') === 'emitter') {
+                const eo = this.getEffectiveOrigin(state);
+                this.spawnChainedParticleEmitter(
+                  eo.x,
+                  eo.y,
+                  eo.z,
+                  state.events.atSpawn.spawnParticle,
+                  state,
+                  callbacks,
+                  library,
+                  { key: 'root:atSpawn', depth: 1, useConfigLocation: true, burstCount: 2 }
+                );
+              } else {
+                this.spawnChildBurst(
+                  created.x,
+                  created.y,
+                  created.z,
+                  state.events.atSpawn.spawnParticle,
+                  2,
+                  undefined,
+                  1,
+                  state,
+                  callbacks,
+                  library
+                );
+              }
             }
           }
         }
@@ -1167,21 +1323,77 @@ export class ParticleSimulationEngine {
           spawnedThisStep++;
 
           if (state.events.atSpawn.spawnParticle.enabled) {
-            this.spawnChildBurst(
-              created.x,
-              created.y,
-              created.z,
-              state.events.atSpawn.spawnParticle,
-              3,
-              undefined,
-              1,
-              state,
-              callbacks,
-              library
-            );
+            if ((state.events.advanced.spawnSource ?? 'emitter') === 'emitter') {
+              const eo = this.getEffectiveOrigin(state);
+              this.spawnChainedParticleEmitter(
+                eo.x,
+                eo.y,
+                eo.z,
+                state.events.atSpawn.spawnParticle,
+                state,
+                callbacks,
+                library,
+                { key: 'root:atSpawn', depth: 1, useConfigLocation: true, burstCount: 3 }
+              );
+            } else {
+              this.spawnChildBurst(
+                created.x,
+                created.y,
+                created.z,
+                state.events.atSpawn.spawnParticle,
+                3,
+                undefined,
+                1,
+                state,
+                callbacks,
+                library
+              );
+            }
           }
         }
       }
+    }
+
+    // Step continuous chained Vanilla particle emitters (keeps beams & orbits streaming smoothly)
+    if (this.activeChainedEmitters.length > 0) {
+      const nextEmitters: ActiveChainedParticleEmitter[] = [];
+      for (const em of this.activeChainedEmitters) {
+        em.age += clampedDt;
+        if (em.age >= em.duration) continue;
+        if (em.config.location.orbitAroundOrigin) {
+          em.orbitAngle += clampedDt * em.config.location.orbitSpeed;
+        }
+        const interval =
+          em.config.emission.spawnDelay > 0
+            ? em.config.emission.spawnDelay
+            : 1 / Math.max(2, em.config.emission.spawnSpeed * 12);
+        em.spawnAccumulator += clampedDt;
+        let countNow = 0;
+        while (em.spawnAccumulator >= interval && countNow < 24 && this.particles.length < 10000) {
+          em.spawnAccumulator -= interval;
+          countNow++;
+          this.spawnChildBurst(
+            em.anchorX,
+            em.anchorY,
+            em.anchorZ,
+            {
+              enabled: true,
+              name: em.config.identifier,
+              sourceType: 'imported',
+              importedConfig: em.config,
+            },
+            1,
+            em.baseVel,
+            em.depth,
+            em.config,
+            callbacks,
+            library,
+            { preserveLocation: em.useConfigLocation, orbitAngle: em.orbitAngle }
+          );
+        }
+        nextEmitters.push(em);
+      }
+      this.activeChainedEmitters = nextEmitters;
     }
 
     const alive: SimParticle[] = [];
