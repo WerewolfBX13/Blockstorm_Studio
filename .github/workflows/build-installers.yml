@@ -146,80 +146,7 @@ jobs:
           npx cap sync android
 
       - name: Generate Android launcher icons
-        run: |
-          python3 -c "
-          import os, subprocess, sys
-          try:
-              from PIL import Image, ImageDraw
-          except ImportError:
-              subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--quiet', '--break-system-packages', 'pillow'])
-              from PIL import Image, ImageDraw
-
-          src_path = 'public/icon-512.png'
-          src = Image.open(src_path).convert('RGBA')
-          r, g, b, _ = src.getpixel((0, 0))
-          bg_hex = f'#{r:02x}{g:02x}{b:02x}'
-
-          res_root = 'android/app/src/main/res'
-          legacy_sizes = {
-              'mipmap-mdpi': 48,
-              'mipmap-hdpi': 72,
-              'mipmap-xhdpi': 96,
-              'mipmap-xxhdpi': 144,
-              'mipmap-xxxhdpi': 192,
-          }
-          fg_sizes = {
-              'mipmap-mdpi': 108,
-              'mipmap-hdpi': 162,
-              'mipmap-xhdpi': 216,
-              'mipmap-xxhdpi': 324,
-              'mipmap-xxxhdpi': 432,
-          }
-
-          for folder, size in legacy_sizes.items():
-              out_dir = os.path.join(res_root, folder)
-              os.makedirs(out_dir, exist_ok=True)
-              icon = src.resize((size, size), Image.NEAREST)
-              icon.save(os.path.join(out_dir, 'ic_launcher.png'))
-
-              mask = Image.new('L', (size, size), 0)
-              ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
-              round_icon = Image.new('RGBA', (size, size), (0, 0, 0, 0))
-              round_icon.paste(icon, (0, 0), mask)
-              round_icon.save(os.path.join(out_dir, 'ic_launcher_round.png'))
-
-          for folder, size in fg_sizes.items():
-              out_dir = os.path.join(res_root, folder)
-              os.makedirs(out_dir, exist_ok=True)
-              fg = Image.new('RGBA', (size, size), (0, 0, 0, 0))
-              inner = int(round(size * 0.66))
-              resized = src.resize((inner, inner), Image.NEAREST)
-              offset = (size - inner) // 2
-              fg.paste(resized, (offset, offset), resized)
-              fg.save(os.path.join(out_dir, 'ic_launcher_foreground.png'))
-
-          values_dir = os.path.join(res_root, 'values')
-          os.makedirs(values_dir, exist_ok=True)
-          with open(os.path.join(values_dir, 'ic_launcher_background.xml'), 'w') as f:
-              f.write(f'''<?xml version=\"1.0\" encoding=\"utf-8\"?>
-          <resources>
-              <color name=\"ic_launcher_background\">{bg_hex}</color>
-          </resources>
-          ''')
-
-          anydpi_dir = os.path.join(res_root, 'mipmap-anydpi-v26')
-          os.makedirs(anydpi_dir, exist_ok=True)
-          adaptive_xml = '''<?xml version=\"1.0\" encoding=\"utf-8\"?>
-          <adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">
-              <background android:drawable=\"@color/ic_launcher_background\"/>
-              <foreground android:drawable=\"@mipmap/ic_launcher_foreground\"/>
-          </adaptive-icon>
-          '''
-          for name in ('ic_launcher.xml', 'ic_launcher_round.xml'):
-              with open(os.path.join(anydpi_dir, name), 'w') as f:
-                  f.write(adaptive_xml)
-          print(f'Generated Android icons cleanly with background {bg_hex}')
-          "
+        run: node scripts/generate-mobile-icons.mjs --platform=android
 
       - name: Build Android APKs
         run: |
@@ -271,21 +198,7 @@ jobs:
           npx cap sync ios
 
       - name: Generate iOS AppIcon
-        run: |
-          ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
-          mkdir -p "$ICON_DIR"
-          python3 -c "
-          import os, subprocess, sys
-          try:
-              from PIL import Image
-          except ImportError:
-              subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--quiet', '--break-system-packages', 'pillow'])
-              from PIL import Image
-          src = Image.open('public/icon-512.png').convert('RGB')
-          out = src.resize((1024, 1024), Image.NEAREST)
-          out.save('$ICON_DIR/AppIcon-512@2x.png')
-          print('Generated iOS 1024x1024 AppIcon cleanly')
-          "
+        run: node scripts/generate-mobile-icons.mjs --platform=ios
 
       - name: Build unsigned iOS archive & IPA
         run: |
