@@ -78,7 +78,7 @@ interface Viewport3DProps {
   }) => void;
 }
 
-const MAX_PARTICLES = 10000;
+const MAX_PARTICLES = 25000;
 
 // Reusable scratch math objects (zero GC inside render loop)
 const _pos = new THREE.Vector3();
@@ -1769,6 +1769,52 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         slot.ctrl.rootGroup.visible = true;
       };
 
+      const triggerVfxExtraSpawns = (
+        ownerTag: string,
+        depth: number,
+        sx: number,
+        sy: number,
+        sz: number,
+        extraSpawns: VfxProjectState['events']['atStart']['extraSpawns'],
+        isImpact: boolean,
+        burstCount: number
+      ) => {
+        if (!Array.isArray(extraSpawns) || extraSpawns.length === 0) return;
+        for (let idx = 0; idx < extraSpawns.length; idx++) {
+          const item = extraSpawns[idx];
+          if (!item || !item.enabled) continue;
+          if (item.kind === 'particle') {
+            engineRef.current.spawnVfxBurstAt(
+              sx,
+              sy,
+              sz,
+              cur,
+              item.presetName,
+              item.importedConfig as ParticleProjectState | undefined,
+              burstCount,
+              undefined,
+              libraryRef.current
+            );
+          } else {
+            spawnChainedVfx(
+              `${ownerTag}:extra:${item.id || idx}`,
+              depth + 1,
+              sx,
+              sy,
+              sz,
+              {
+                enabled: true,
+                presetName: item.presetName as VfxProjectState['preset'],
+                sourceType: item.sourceType,
+                importedIdentifier: item.importedIdentifier,
+                importedConfig: item.importedConfig as VfxProjectState | undefined,
+              },
+              isImpact
+            );
+          }
+        }
+      };
+
       const makeVfxCallbacks = (
         ownerTag: string,
         depth: number,
@@ -1776,13 +1822,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       ): VfxEventCallbacks => ({
         onStart: (v) => {
           const hasVfx = Boolean(v.events.atStart.spawnVfx?.enabled);
-          if (v.events.atStart.playSfx.enabled || v.events.atStart.spawnParticle.enabled || hasVfx) {
+          const hasExtras = Boolean(v.events.atStart.extraSpawns?.some((e) => e.enabled));
+          if (v.events.atStart.playSfx.enabled || v.events.atStart.spawnParticle.enabled || hasVfx || hasExtras) {
             const targetLabel = hasVfx
               ? v.events.atStart.spawnVfx?.importedIdentifier || v.events.atStart.spawnVfx?.presetName
               : v.events.atStart.spawnParticle.enabled
                 ? v.events.atStart.spawnParticle.importedIdentifier ||
                   v.events.atStart.spawnParticle.presetName
-                : v.events.atStart.playSfx.name;
+                : hasExtras
+                  ? `${v.events.atStart.extraSpawns!.filter((e) => e.enabled).length} extra spawn(s)`
+                  : v.events.atStart.playSfx.name;
             onVfxEventRef.current(`At Start -> ${targetLabel}`);
             playVfxSfx(v.events.atStart);
             spawnVfxParticle(
@@ -1803,19 +1852,35 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 false
               );
             }
+            if (hasExtras) {
+              triggerVfxExtraSpawns(
+                `${ownerTag}:atStart`,
+                depth,
+                v.directional.offsetX,
+                v.directional.offsetY,
+                v.directional.offsetZ,
+                v.events.atStart.extraSpawns,
+                false,
+                8
+              );
+            }
           }
         },
         onImpact: (ix, iy, iz, kind, v) => {
           const hasVfx = Boolean(v.events.atImpact.spawnVfx?.enabled);
+          const hasExtras = Boolean(v.events.atImpact.extraSpawns?.some((e) => e.enabled));
           const impactKey = `${ownerTag}:atImpact#${ctrl.getCycleId()}`;
           const shouldSpawnVfx = hasVfx && !spawnedImpactKeys.has(impactKey);
-          if (v.events.atImpact.playSfx.enabled || v.events.atImpact.spawnParticle.enabled || shouldSpawnVfx) {
+          const shouldSpawnExtras = hasExtras && !spawnedImpactKeys.has(`${impactKey}:extras`);
+          if (v.events.atImpact.playSfx.enabled || v.events.atImpact.spawnParticle.enabled || shouldSpawnVfx || shouldSpawnExtras) {
             const targetLabel = shouldSpawnVfx
               ? v.events.atImpact.spawnVfx?.importedIdentifier || v.events.atImpact.spawnVfx?.presetName
               : v.events.atImpact.spawnParticle.enabled
                 ? v.events.atImpact.spawnParticle.importedIdentifier ||
                   v.events.atImpact.spawnParticle.presetName
-                : v.events.atImpact.playSfx.name;
+                : shouldSpawnExtras
+                  ? `${v.events.atImpact.extraSpawns!.filter((e) => e.enabled).length} extra spawn(s)`
+                  : v.events.atImpact.playSfx.name;
             onVfxEventRef.current(`At Impact (${kind}) -> ${targetLabel}`);
             playVfxSfx(v.events.atImpact);
             spawnVfxParticle(ix, iy, iz, v.events.atImpact, 12);
@@ -1831,17 +1896,33 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 impactKey
               );
             }
+            if (shouldSpawnExtras) {
+              spawnedImpactKeys.add(`${impactKey}:extras`);
+              triggerVfxExtraSpawns(
+                `${ownerTag}:atImpact`,
+                depth,
+                ix,
+                iy,
+                iz,
+                v.events.atImpact.extraSpawns,
+                true,
+                12
+              );
+            }
           }
         },
         onPeak: (px, py, pz, v) => {
           const hasVfx = Boolean(v.events.atPeak.spawnVfx?.enabled);
-          if (v.events.atPeak.playSfx.enabled || v.events.atPeak.spawnParticle.enabled || hasVfx) {
+          const hasExtras = Boolean(v.events.atPeak.extraSpawns?.some((e) => e.enabled));
+          if (v.events.atPeak.playSfx.enabled || v.events.atPeak.spawnParticle.enabled || hasVfx || hasExtras) {
             const targetLabel = hasVfx
               ? v.events.atPeak.spawnVfx?.importedIdentifier || v.events.atPeak.spawnVfx?.presetName
               : v.events.atPeak.spawnParticle.enabled
                 ? v.events.atPeak.spawnParticle.importedIdentifier ||
                   v.events.atPeak.spawnParticle.presetName
-                : v.events.atPeak.playSfx.name;
+                : hasExtras
+                  ? `${v.events.atPeak.extraSpawns!.filter((e) => e.enabled).length} extra spawn(s)`
+                  : v.events.atPeak.playSfx.name;
             onVfxEventRef.current(`At Peak -> ${targetLabel}`);
             playVfxSfx(v.events.atPeak);
             spawnVfxParticle(px, py, pz, v.events.atPeak, 14);
@@ -1856,17 +1937,32 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 false
               );
             }
+            if (hasExtras) {
+              triggerVfxExtraSpawns(
+                `${ownerTag}:atPeak`,
+                depth,
+                px,
+                py,
+                pz,
+                v.events.atPeak.extraSpawns,
+                false,
+                14
+              );
+            }
           }
         },
         onEnd: (v) => {
           const hasVfx = Boolean(v.events.atEnd.spawnVfx?.enabled);
-          if (v.events.atEnd.playSfx.enabled || v.events.atEnd.spawnParticle.enabled || hasVfx) {
+          const hasExtras = Boolean(v.events.atEnd.extraSpawns?.some((e) => e.enabled));
+          if (v.events.atEnd.playSfx.enabled || v.events.atEnd.spawnParticle.enabled || hasVfx || hasExtras) {
             const targetLabel = hasVfx
               ? v.events.atEnd.spawnVfx?.importedIdentifier || v.events.atEnd.spawnVfx?.presetName
               : v.events.atEnd.spawnParticle.enabled
                 ? v.events.atEnd.spawnParticle.importedIdentifier ||
                   v.events.atEnd.spawnParticle.presetName
-                : v.events.atEnd.playSfx.name;
+                : hasExtras
+                  ? `${v.events.atEnd.extraSpawns!.filter((e) => e.enabled).length} extra spawn(s)`
+                  : v.events.atEnd.playSfx.name;
             onVfxEventRef.current(`At End -> ${targetLabel}`);
             playVfxSfx(v.events.atEnd);
             const ex = ctrl.currentOrigin.x;
@@ -1882,6 +1978,18 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 ez,
                 v.events.atEnd.spawnVfx,
                 false
+              );
+            }
+            if (hasExtras) {
+              triggerVfxExtraSpawns(
+                `${ownerTag}:atEnd`,
+                depth,
+                ex,
+                ey,
+                ez,
+                v.events.atEnd.extraSpawns,
+                false,
+                10
               );
             }
           }

@@ -906,7 +906,7 @@ test('boundToCage applies strictly to main Sandstorm or chained Sandstorms bound
   }
 
   const mainParticles = engine.particles.filter((p) => p.depth === 0 && p.chainId === null);
-  const chainParticles = engine.particles.filter((p) => p.depth > 0 && p.chainId === 'chain-free');
+  const chainParticles = engine.particles.filter((p) => p.depth > 0 && p.chainId?.includes('chain-free'));
   assert.ok(mainParticles.length > 0, 'Expected main particles');
   assert.ok(chainParticles.length > 0, 'Expected chained Sandstorm particles');
   assert.ok(mainParticles.every((p) => p.boundToCage === true));
@@ -975,7 +975,7 @@ test('boundToCage applies strictly to main Sandstorm or chained Sandstorms bound
   }
 
   const impMain = impEngine.particles.filter((p) => p.depth === 0 && p.chainId === null);
-  const impChildren = impEngine.particles.filter((p) => p.chainId === 'chain-bound-imp');
+  const impChildren = impEngine.particles.filter((p) => p.chainId?.includes('sandstorm:bound_child'));
   assert.ok(impMain.length > 0 && impChildren.length > 0);
   assert.ok(impMain.every((p) => p.boundToCage === false));
   assert.ok(impChildren.every((p) => p.boundToCage === true));
@@ -1048,14 +1048,14 @@ test('Sandstorm spawnSource From Emitter streams chained beams from origin inste
       },
     });
     if (triggerPos && beamCountAtTrigger === undefined) {
-      beamCountAtTrigger = emEngine.particles.filter((p) => p.chainId === 'beam-chain').length;
+      beamCountAtTrigger = emEngine.particles.filter((p) => p.chainId?.includes('beam-chain')).length;
     }
   }
   assert.ok(triggerPos, 'Chained Beam should fire onTrigger');
   assert.deepEqual(triggerPos, [2, 3, -1], 'From Emitter must anchor chained Beam at root origin');
   assert.ok(emEngine.activeChains.length >= 1, 'Continuous chained Beam must stream via activeChains');
   assert.equal(beamCountAtTrigger, 1, `Trigger frame must seed 1 streamed particle, not a burst (got ${beamCountAtTrigger})`);
-  const beamParticles = emEngine.particles.filter((p) => p.chainId === 'beam-chain');
+  const beamParticles = emEngine.particles.filter((p) => p.chainId?.includes('beam-chain'));
   assert.ok(
     beamParticles.length > (beamCountAtTrigger ?? 0),
     `Expected continuous stream to emit more particles after trigger (got ${beamParticles.length})`
@@ -1090,5 +1090,104 @@ test('Sandstorm spawnSource From Emitter streams chained beams from origin inste
   const parsed = parseSandstormModJson(JSON.stringify(exported));
   assert.equal(parsed.events.advanced.spawnSource, 'particles');
 });
+
+test('Pixel Beam example executes all 5 chained stages past 1200 particles and honors per-stage spawnSource', async () => {
+  const fs = await import('node:fs');
+  const raw = fs.readFileSync('examples/pixel_beam_1.sandstorm.json', 'utf8');
+  const state = parseSandstormModJson(raw);
+  const sim = new SandstormSimulationEngine();
+  sim.reset(42);
+  const triggers: { id: string; pos?: [number, number, number] }[] = [];
+  let maxParticles = 0;
+  let maxDepth = 0;
+
+  for (let i = 0; i < 120; i++) {
+    sim.step(0.05, state, true, 'loop', {
+      onTrigger: (_k, node, pos) => {
+        triggers.push({ id: node.importedIdentifier || node.name, pos });
+      },
+    });
+    if (sim.particles.length > maxParticles) maxParticles = sim.particles.length;
+    for (const p of sim.particles) {
+      if (p.depth > maxDepth) maxDepth = p.depth;
+    }
+  }
+
+  assert.ok(triggers.some((t) => t.id === 'sandstorm:pixel_beam_2'), 'Stage 2 should trigger');
+  assert.ok(triggers.some((t) => t.id === 'sandstorm:pixel_beam_3'), 'Stage 3 should trigger');
+  assert.ok(triggers.some((t) => t.id === 'sandstorm:pixel_beam_4'), 'Stage 4 should trigger');
+  const stage5 = triggers.filter((t) => t.id === 'sandstorm:pixel_beam_5');
+  assert.ok(stage5.length > 0, 'Stage 5 should trigger on Stage 4 collision');
+  // Stage 4 has spawnSource: 'particles', so Stage 5 must spawn near entity collider (z >= 1.65), not origin [0,1.5,0]
+  assert.ok(
+    stage5[0].pos && stage5[0].pos[2] >= 1.65,
+    `Expected Stage 5 at colliding Stage 4 particle near z>=1.65, got ${JSON.stringify(stage5[0].pos)}`
+  );
+  assert.equal(maxDepth, 4, 'All 5 stages (depths 0..4) should emit particles');
+  assert.ok(maxParticles > 1200, `Expected uncapped total particles > 1200, got ${maxParticles}`);
+});
+
+test('Sandstorm Hollow Behind and Skip Through hide particles without stopping motion', () => {
+  const box = { minX: -1, minY: 0, minZ: 1.5, maxX: 1, maxY: 3, maxZ: 2.5, kind: 'block' as const };
+  const colliders = { blocks: [box], entities: [], showBlocks: true, showEntities: false };
+
+  const base = createInitialSandstormState();
+  base.origin = [0, 1.5, 0];
+  base.events = createEmptySandstormEvents();
+  base.emitter = {
+    ...base.emitter,
+    shape: 'box',
+    dimensions: [0.1, 0.1, 0.1],
+    flowVelocity: [0, 0, 5],
+    spread: 0,
+    radialVelocity: 0,
+    gravity: 0,
+    drag: 0,
+    turbulence: 0,
+    swirl: 0,
+    fadeIn: 0,
+    fadeOut: 0,
+    burstEnabled: true,
+    burstCount: 1,
+    emissionRate: 0,
+    lifetime: 4,
+  };
+
+  // Skip Through: hides particle inside [1.5, 2.5], reveals again past z=2.5 without stopping
+  const skipState = {
+    ...base,
+    collision: { ...base.collision, stopOnCollision: true, collideWith: 'blocks' as const, hitboxBehavior: 'skip' as const },
+  };
+  const skipSim = new SandstormSimulationEngine();
+  skipSim.reset(7);
+  let sawHiddenInside = false;
+  let sawVisiblePast = false;
+  for (let i = 0; i < 20; i++) {
+    skipSim.step(0.05, skipState, true, 'once', undefined, colliders);
+    const p = skipSim.particles[0];
+    if (!p) continue;
+    if (p.z > 1.6 && p.z < 2.4 && p.alpha === 0) sawHiddenInside = true;
+    if (p.z > 2.7 && p.alpha > 0.5) sawVisiblePast = true;
+  }
+  assert.ok(sawHiddenInside, 'Skip Through must hide particle while inside collider box');
+  assert.ok(sawVisiblePast, 'Skip Through must keep moving and reveal particle past collider box');
+
+  // Hollow Behind: keeps particle hidden in shadow behind collider along ray from origin
+  const hollowState = {
+    ...base,
+    collision: { ...base.collision, stopOnCollision: true, collideWith: 'blocks' as const, hitboxBehavior: 'hollow' as const },
+  };
+  const hollowSim = new SandstormSimulationEngine();
+  hollowSim.reset(7);
+  let sawShadowBehind = false;
+  for (let i = 0; i < 20; i++) {
+    hollowSim.step(0.05, hollowState, true, 'once', undefined, colliders);
+    const p = hollowSim.particles[0];
+    if (!p) continue;
+    if (p.z > 2.7 && p.alpha === 0) sawShadowBehind = true;
+  }
+  assert.ok(sawShadowBehind, 'Hollow Behind must hide particle in shadow behind collider box');
+});
+
 
 

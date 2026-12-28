@@ -3,6 +3,7 @@ import {
   ADVANCED_FLOW_MODES,
   CUSTOM_DIRECTION_FLAGS,
   CustomDirectionFlag,
+  EventImportRef,
   FLOW_PRESETS,
   FlowPresetName,
   LeftSidebarTab,
@@ -45,6 +46,8 @@ import {
   X,
   Layers,
   Compass,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { NumericInputWithSteppers } from './NumericInputWithSteppers';
 
@@ -238,14 +241,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision';
     action: 'playSfx' | 'spawnParticle' | 'evolve';
     kind: 'audio' | 'particle';
+    extraIndex?: number;
   } | null>(null);
 
   const triggerEventImport = (
     section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision',
     action: 'playSfx' | 'spawnParticle' | 'evolve',
-    kind: 'audio' | 'particle'
+    kind: 'audio' | 'particle',
+    extraIndex?: number
   ) => {
-    pendingEventImport.current = { section, action, kind };
+    pendingEventImport.current = { section, action, kind, extraIndex };
     if (eventFileInputRef.current) {
       eventFileInputRef.current.accept =
         kind === 'audio' ? 'audio/*,.wav,.ogg,.mp3' : '.json,.particle.json,application/json';
@@ -277,22 +282,29 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       }
 
       const cleanFileName = file.name.replace(/\.particle\.json$|\.json$|\.wav$|\.ogg$|\.mp3$/i, '');
+      const ref: EventImportRef = {
+        enabled: true,
+        name: parsedConfig?.identifier || cleanFileName,
+        sourceType: 'imported',
+        dataUrl: resultText,
+        ...(parsedConfig
+          ? {
+              importedIdentifier: parsedConfig.identifier,
+              importedConfig: parsedConfig,
+            }
+          : {}),
+      };
 
       onChangeState((prev) => {
         const events = { ...prev.events };
         const sec = { ...(events[target.section] as Record<string, any>) };
-        sec[target.action] = {
-          enabled: true,
-          name: parsedConfig?.identifier || cleanFileName,
-          sourceType: 'imported',
-          dataUrl: resultText,
-          ...(parsedConfig
-            ? {
-                importedIdentifier: parsedConfig.identifier,
-                importedConfig: parsedConfig,
-              }
-            : {}),
-        };
+        if (typeof target.extraIndex === 'number') {
+          const extras = Array.isArray(sec.extraSpawns) ? [...sec.extraSpawns] : [];
+          extras[target.extraIndex] = ref;
+          sec.extraSpawns = extras;
+        } else {
+          sec[target.action] = ref;
+        }
         return {
           ...prev,
           events: {
@@ -353,6 +365,173 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         } as ParticleEventsConfig,
       };
     });
+  };
+
+  const addExtraSpawn = (section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision') => {
+    onChangeState((prev) => {
+      const events = { ...prev.events };
+      const sec = { ...(events[section] as Record<string, any>) };
+      const extras = Array.isArray(sec.extraSpawns) ? [...sec.extraSpawns] : [];
+      extras.push({
+        enabled: true,
+        name: 'Sparkle Burst',
+        presetRef: 'Sparkle Burst' as FlowPresetName,
+        sourceType: 'builtin',
+      });
+      sec.extraSpawns = extras;
+      return {
+        ...prev,
+        events: {
+          ...events,
+          [section]: sec,
+        } as ParticleEventsConfig,
+      };
+    });
+  };
+
+  const updateExtraSpawn = (
+    section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision',
+    idx: number,
+    patch: Partial<EventImportRef>
+  ) => {
+    onChangeState((prev) => {
+      const events = { ...prev.events };
+      const sec = { ...(events[section] as Record<string, any>) };
+      const extras = Array.isArray(sec.extraSpawns) ? [...sec.extraSpawns] : [];
+      if (!extras[idx]) return prev;
+      extras[idx] = { ...extras[idx], ...patch };
+      sec.extraSpawns = extras;
+      return {
+        ...prev,
+        events: {
+          ...events,
+          [section]: sec,
+        } as ParticleEventsConfig,
+      };
+    });
+  };
+
+  const removeExtraSpawn = (
+    section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision',
+    idx: number
+  ) => {
+    onChangeState((prev) => {
+      const events = { ...prev.events };
+      const sec = { ...(events[section] as Record<string, any>) };
+      const extras = Array.isArray(sec.extraSpawns) ? [...sec.extraSpawns] : [];
+      extras.splice(idx, 1);
+      sec.extraSpawns = extras;
+      return {
+        ...prev,
+        events: {
+          ...events,
+          [section]: sec,
+        } as ParticleEventsConfig,
+      };
+    });
+  };
+
+  const renderExtraSpawns = (
+    section: 'atDeath' | 'atSpawn' | 'atLifetime' | 'atCollision',
+    sectionLabel: string
+  ) => {
+    const extras: EventImportRef[] = state.events[section].extraSpawns || [];
+    return (
+      <div className="space-y-1.5 pt-1 border-t border-white/5">
+        {extras.map((item, idx) => (
+          <div key={`${section}-extra-${idx}`} className="space-y-1">
+            <div className="flex items-center justify-between gap-1.5">
+              <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer min-w-0">
+                <input
+                  type="checkbox"
+                  checked={item.enabled}
+                  onChange={(e) => updateExtraSpawn(section, idx, { enabled: e.target.checked })}
+                  className="accent-sky-500"
+                />
+                <span className="truncate">Spawn Particle #{idx + 2}</span>
+              </label>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  aria-label={`${sectionLabel} import extra spawn ${idx + 2}`}
+                  onClick={() => triggerEventImport(section, 'spawnParticle', 'particle', idx)}
+                  className="flex items-center gap-1 px-1.5 py-0.5 text-[10px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-sky-300 cursor-pointer"
+                >
+                  <Upload className="w-2.5 h-2.5" aria-hidden="true" />
+                  <span>Import</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Remove ${sectionLabel} extra spawn ${idx + 2}`}
+                  onClick={() => removeExtraSpawn(section, idx)}
+                  className="p-1 text-slate-400 hover:text-rose-300 bg-[#1b2029] hover:bg-rose-500/10 border border-white/10 rounded cursor-pointer"
+                >
+                  <Trash2 className="w-2.5 h-2.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            {item.enabled && (
+              <div className="flex items-center justify-between pl-5 gap-2">
+                {item.sourceType === 'imported' ? (
+                  <>
+                    <span
+                      className="text-[11px] font-mono text-emerald-300 truncate"
+                      title={item.importedIdentifier || item.name}
+                    >
+                      JSON: {item.importedIdentifier || item.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateExtraSpawn(section, idx, {
+                          enabled: true,
+                          name: 'Sparkle Burst',
+                          presetRef: 'Sparkle Burst',
+                          sourceType: 'builtin',
+                          importedIdentifier: undefined,
+                          importedConfig: undefined,
+                        })
+                      }
+                      className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                    >
+                      Use Preset
+                    </button>
+                  </>
+                ) : (
+                  <select
+                    aria-label={`${sectionLabel} extra spawn ${idx + 2} preset`}
+                    value={item.presetRef || item.name}
+                    onChange={(e) =>
+                      updateExtraSpawn(section, idx, {
+                        name: e.target.value,
+                        presetRef: e.target.value as FlowPresetName,
+                        sourceType: 'builtin',
+                      })
+                    }
+                    className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
+                  >
+                    {FLOW_PRESETS.filter((p) => p !== 'Custom').map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+        <button
+          type="button"
+          id={`vanilla-spawn-another-${section}`}
+          onClick={() => addExtraSpawn(section)}
+          className="w-full flex items-center justify-center gap-1.5 py-1 text-[11px] font-medium bg-[#181c23] hover:bg-[#222833] border border-dashed border-sky-500/40 rounded text-sky-300 cursor-pointer transition-colors"
+        >
+          <Plus className="w-3 h-3" aria-hidden="true" />
+          <span>Spawn Another</span>
+        </button>
+      </div>
+    );
   };
 
   return (
@@ -1119,6 +1298,26 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   onChangeState((p) => updatePhysicsRule(p, 'entityBased', v))
                 }
               />
+              <YesNoSwitch
+                id="phys-hollow-behind"
+                label="Hollow Behind"
+                description="Hides particles in the shadow behind hit blocks/entities while keeping the stream flowing."
+                value={Boolean(state.physics.hollowBehind)}
+                guide="Hollow Behind | Carves a shadow mask behind collider boxes along rays from the emitter origin."
+                onChange={(v) =>
+                  onChangeState((p) => updatePhysicsRule(p, 'hollowBehind', v))
+                }
+              />
+              <YesNoSwitch
+                id="phys-skip-through"
+                label="Skip Through"
+                description="Cuts out particles inside hit blocks/entities so they skip cleanly out the other side."
+                value={Boolean(state.physics.skipThrough)}
+                guide="Skip Through | Hides particles while inside a collider volume without stopping or bouncing them."
+                onChange={(v) =>
+                  onChangeState((p) => updatePhysicsRule(p, 'skipThrough', v))
+                }
+              />
             </div>
 
             <div className="space-y-3 pt-1">
@@ -1268,6 +1467,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </div>
                 );
               })}
+              {renderExtraSpawns('atDeath', 'At Death')}
             </div>
 
             {/* At Spawn */}
@@ -1355,6 +1555,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </div>
                 );
               })}
+              {renderExtraSpawns('atSpawn', 'At Spawn')}
             </div>
 
             {/* At Lifetime */}
@@ -1468,6 +1669,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   }))
                 }
               />
+              {renderExtraSpawns('atLifetime', 'At Lifetime')}
             </div>
 
             {/* At Collision */}
@@ -1577,6 +1779,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     </button>
                   </div>
                 )}
+              {renderExtraSpawns('atCollision', 'At Collision')}
             </div>
 
             <hr className="border-white/10" />

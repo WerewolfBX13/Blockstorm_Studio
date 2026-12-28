@@ -90,6 +90,8 @@ export function generateSandstormSnowstormJson(state: SandstormProjectState) {
   const collisionEnabled =
     state.collision.stopOnCollision &&
     state.collision.hitboxBehavior !== 'pass' &&
+    state.collision.hitboxBehavior !== 'hollow' &&
+    state.collision.hitboxBehavior !== 'skip' &&
     state.collision.collideWith !== 'none';
 
   const components: Record<string, unknown> = {

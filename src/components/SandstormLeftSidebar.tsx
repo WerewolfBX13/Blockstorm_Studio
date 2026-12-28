@@ -1,11 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
   Box,
-  ChevronDown,
-  ChevronRight,
   Droplets,
   GitBranch,
-  Layers,
   Plus,
   ShieldAlert,
   Trash2,
@@ -25,7 +22,6 @@ import {
   SandstormHitboxBehavior,
   SandstormLeftTab,
   SandstormProjectState,
-  SandstormTriggerAction,
   SandstormTriggerKind,
   SandstormTriggerNode,
 } from '../types/sandstorm';
@@ -33,9 +29,7 @@ import {
   CUSTOM_MESH_AUTO_SEGMENT_LEN,
   DEFAULT_SANDSTORM_ADVANCED_EVENTS,
   clampSandstormNumber,
-  countSandstormTreeNodes,
   createDefaultCustomMesh,
-  createEmptySandstormEvents,
   getCustomMeshDirectionVector,
   getSegmentDimensions,
 } from '../engine/sandstormPresets';
@@ -90,6 +84,8 @@ const HITBOX_BEHAVIORS: { id: SandstormHitboxBehavior; label: string; sub: strin
   { id: 'bounce', label: 'Bounce', sub: 'Elastic' },
   { id: 'stop', label: 'Stop', sub: 'Stick' },
   { id: 'pass', label: 'Pass Through', sub: 'No Clip' },
+  { id: 'hollow', label: 'Hollow Behind', sub: 'Hide in Shadow' },
+  { id: 'skip', label: 'Skip Through', sub: 'Cut Inside Box' },
 ];
 
 const COLLIDE_TARGETS: { id: SandstormCollideTarget; label: string }[] = [
@@ -108,7 +104,6 @@ const TRIGGER_META: Record<
     short: string;
     color: string;
     bg: string;
-    actions: SandstormTriggerAction[];
   }
 > = {
   atSpawn: {
@@ -116,35 +111,25 @@ const TRIGGER_META: Record<
     short: 'Spawn',
     color: 'text-emerald-300',
     bg: 'bg-emerald-500/15 border-emerald-400/30',
-    actions: ['playSfx', 'spawnParticle'],
   },
   atLifetime: {
     label: 'At Lifetime',
     short: 'Lifetime',
     color: 'text-amber-300',
     bg: 'bg-amber-500/15 border-amber-400/30',
-    actions: ['playSfx', 'spawnParticle', 'evolve'],
   },
   atCollision: {
     label: 'At Collision',
     short: 'Collide',
     color: 'text-rose-300',
     bg: 'bg-rose-500/15 border-rose-400/30',
-    actions: ['playSfx', 'spawnParticle', 'evolve'],
   },
   atDeath: {
     label: 'At Death',
     short: 'Death',
     color: 'text-sky-300',
     bg: 'bg-sky-500/15 border-sky-400/30',
-    actions: ['playSfx', 'spawnParticle', 'evolve'],
   },
-};
-
-const ACTION_LABELS: Record<SandstormTriggerAction, string> = {
-  playSfx: 'Play SFX',
-  spawnParticle: 'Spawn Particle',
-  evolve: 'Evolve',
 };
 
 interface YesNoSwitchProps {
@@ -309,419 +294,6 @@ const AmberSliderRow: React.FC<SliderRowProps> = ({
   );
 };
 
-// Pure recursive helpers for updating trigger chain tree nodes
-function updateNodeInEvents(
-  events: SandstormEventsConfig,
-  targetId: string,
-  updater: (node: SandstormTriggerNode) => SandstormTriggerNode | null
-): SandstormEventsConfig {
-  const mapList = (list: SandstormTriggerNode[]) =>
-    list
-      .map((node) => {
-        if (node.id === targetId) {
-          return updater(node);
-        }
-        if (node.children) {
-          return { ...node, children: updateNodeInEvents(node.children, targetId, updater) };
-        }
-        return node;
-      })
-      .filter((x): x is SandstormTriggerNode => x !== null);
-
-  return {
-    atSpawn: mapList(events.atSpawn),
-    atLifetime: mapList(events.atLifetime),
-    atCollision: mapList(events.atCollision),
-    atDeath: mapList(events.atDeath),
-    advanced: events.advanced ?? { ...DEFAULT_SANDSTORM_ADVANCED_EVENTS },
-  };
-}
-
-function addChildInEvents(
-  events: SandstormEventsConfig,
-  parentId: string | null,
-  kind: SandstormTriggerKind,
-  newNode: SandstormTriggerNode
-): SandstormEventsConfig {
-  if (parentId === null) {
-    return {
-      ...events,
-      [kind]: [...events[kind], newNode],
-    };
-  }
-  return updateNodeInEvents(events, parentId, (node) => {
-    const ch = node.children || createEmptySandstormEvents();
-    return {
-      ...node,
-      children: {
-        ...ch,
-        [kind]: [...ch[kind], newNode],
-      },
-    };
-  });
-}
-
-interface TriggerNodeCardProps {
-  node: SandstormTriggerNode;
-  kind: SandstormTriggerKind;
-  depth: number;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-  onUpdate: (id: string, updater: (n: SandstormTriggerNode) => SandstormTriggerNode | null) => void;
-  onAddChild: (parentId: string, kind: SandstormTriggerKind) => void;
-}
-
-const TriggerNodeCard: React.FC<TriggerNodeCardProps> = ({
-  node,
-  kind,
-  depth,
-  selectedId,
-  onSelect,
-  onUpdate,
-  onAddChild,
-}) => {
-  const [expanded, setExpanded] = useState(true);
-  const meta = TRIGGER_META[kind];
-  const isSelected = selectedId === node.id;
-  const childCount = node.children ? countSandstormTreeNodes(node.children) : 0;
-
-  return (
-    <div className="space-y-1.5">
-      <div
-        className={`rounded-md border p-2 transition-colors ${
-          isSelected
-            ? 'bg-[#1f242e] border-amber-400/75'
-            : 'bg-[#121418] border-white/10 hover:border-white/25'
-        }`}
-      >
-        <div className="flex items-center justify-between gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              onSelect(node.id);
-              setExpanded((prev) => !prev);
-            }}
-            className="flex items-center gap-1.5 min-w-0 overflow-hidden text-left flex-1 cursor-pointer"
-          >
-            {childCount > 0 || isSelected ? (
-              expanded ? (
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-              )
-            ) : (
-              <Layers className="w-3 h-3 text-amber-400/70 shrink-0" aria-hidden="true" />
-            )}
-            <span
-              title={node.name}
-              className="text-[11px] font-mono font-semibold text-slate-100 truncate min-w-0 leading-tight"
-            >
-              {node.name}
-            </span>
-          </button>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <AmberYesNoSwitch
-              id={`ss-node-enable-${node.id}`}
-              label={`Enable ${node.name}`}
-              value={node.enabled}
-              compact
-              onChange={(next) => onUpdate(node.id, (n) => ({ ...n, enabled: next }))}
-            />
-            <button
-              type="button"
-              aria-label={`Delete ${node.name}`}
-              onClick={() => onUpdate(node.id, () => null)}
-              className="p-0.5 text-slate-400 hover:text-rose-400 cursor-pointer"
-              title="Remove trigger node"
-            >
-              <Trash2 className="w-3 h-3" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 font-mono tabular-nums">
-          <span
-            className={`text-[9.5px] font-medium px-1.5 py-0.5 rounded border leading-none ${meta.bg} ${meta.color}`}
-          >
-            {meta.short}
-          </span>
-          <span className="text-amber-200/90">{ACTION_LABELS[node.action]}</span>
-          <span aria-hidden="true">·</span>
-          <span>
-            {node.action === 'playSfx'
-              ? node.sfxPreset || 'pop'
-              : `${node.preset} · ${node.particleCount} pts`}
-          </span>
-          {kind === 'atLifetime' && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>
-                {node.triggerPoint !== undefined
-                  ? `${Math.round(node.triggerPoint * 100)}%`
-                  : `${node.delaySec.toFixed(2)}s`}
-              </span>
-            </>
-          )}
-          {node.snapToGround && node.action !== 'playSfx' && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-amber-300">Ground Snap</span>
-            </>
-          )}
-        </div>
-
-        {isSelected && (
-          <div className="mt-2.5 pt-2.5 border-t border-white/10 space-y-2 text-[11px]">
-            <div className="grid grid-cols-2 gap-1.5">
-              <label className="space-y-0.5">
-                <span className="text-slate-400">Name</span>
-                <input
-                  type="text"
-                  value={node.name}
-                  onChange={(e) => onUpdate(node.id, (n) => ({ ...n, name: e.target.value }))}
-                  className="w-full px-1.5 py-1 bg-[#171a20] border border-white/15 rounded text-slate-100 font-mono text-[11px] focus:outline-none focus:border-amber-400"
-                />
-              </label>
-              <label className="space-y-0.5">
-                <span className="text-slate-400">Action</span>
-                <select
-                  aria-label={`${node.name} action`}
-                  value={node.action}
-                  onChange={(e) =>
-                    onUpdate(node.id, (n) => ({
-                      ...n,
-                      action: e.target.value as SandstormTriggerAction,
-                      sfxPreset: n.sfxPreset || 'sparkle',
-                    }))
-                  }
-                  className="w-full px-1.5 py-1 bg-[#171a20] border border-white/15 rounded text-slate-100 text-[11px] focus:outline-none focus:border-amber-400"
-                >
-                  {meta.actions.map((act) => (
-                    <option key={act} value={act}>
-                      {ACTION_LABELS[act]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            {node.action === 'playSfx' ? (
-              <label className="space-y-0.5 block">
-                <span className="text-slate-400">Sound Preset</span>
-                <select
-                  aria-label={`${node.name} sound preset`}
-                  value={node.sfxPreset || BUILTIN_SOUNDS[0]?.id || 'pop'}
-                  onChange={(e) =>
-                    onUpdate(node.id, (n) => ({ ...n, sfxPreset: e.target.value }))
-                  }
-                  className="w-full px-1.5 py-1 bg-[#171a20] border border-white/15 rounded text-slate-100 text-[11px] focus:outline-none focus:border-amber-400"
-                >
-                  {BUILTIN_SOUNDS.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <>
-                <label className="space-y-0.5 block">
-                  <span className="text-slate-400">Preset</span>
-                  <select
-                    aria-label={`${node.name} preset`}
-                    value={node.preset}
-                    onChange={(e) => onUpdate(node.id, (n) => ({ ...n, preset: e.target.value }))}
-                    className="w-full px-1.5 py-1 bg-[#171a20] border border-white/15 rounded text-slate-100 text-[11px] focus:outline-none focus:border-amber-400"
-                  >
-                    {SANDSTORM_CORE_PRESETS.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <div className="grid grid-cols-3 gap-1.5">
-                  <label className="space-y-0.5">
-                    <span className="text-slate-400">Count</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={80}
-                      value={node.particleCount}
-                      onChange={(e) =>
-                        onUpdate(node.id, (n) => ({
-                          ...n,
-                          particleCount: Math.max(
-                            1,
-                            Math.min(80, Math.round(Number(e.target.value) || 1))
-                          ),
-                        }))
-                      }
-                      className="w-full px-1.5 py-1 bg-[#171a20] border border-white/15 rounded text-slate-100 font-mono text-[11px] tabular-nums"
-                    />
-                  </label>
-                  <label className="space-y-0.5">
-                    <span className="text-slate-400">Scale ×</span>
-                    <input
-                      type="number"
-                      min={0.2}
-                      max={3}
-                      step={0.1}
-                      value={node.scaleMultiplier}
-                      onChange={(e) =>
-                        onUpdate(node.id, (n) => ({
-                          ...n,
-                          scaleMultiplier: Math.max(0.2, Math.min(3, Number(e.target.value) || 1)),
-                        }))
-                      }
-                      className="w-full px-1.5 py-1 bg-[#171a20] border border-white/15 rounded text-slate-100 font-mono text-[11px] tabular-nums"
-                    />
-                  </label>
-                  <label className="space-y-0.5">
-                    <span className="text-slate-400">Delay s</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={5}
-                      step={0.05}
-                      value={node.delaySec}
-                      onChange={(e) =>
-                        onUpdate(node.id, (n) => ({
-                          ...n,
-                          delaySec: Math.max(0, Math.min(5, Number(e.target.value) || 0)),
-                          triggerPoint: undefined,
-                        }))
-                      }
-                      className="w-full px-1.5 py-1 bg-[#171a20] border border-white/15 rounded text-slate-100 font-mono text-[11px] tabular-nums"
-                    />
-                  </label>
-                </div>
-              </>
-            )}
-
-            {kind === 'atLifetime' && (
-              <div className="space-y-1 pt-0.5">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="text-slate-300 font-medium">Trigger Point</span>
-                  <span className="font-mono text-amber-300 tabular-nums">
-                    {((node.triggerPoint ?? 0.5) * 100).toFixed(0)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label={`${node.name} trigger point`}
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  value={node.triggerPoint ?? 0.5}
-                  onChange={(e) =>
-                    onUpdate(node.id, (n) => ({
-                      ...n,
-                      triggerPoint: parseFloat(e.target.value),
-                    }))
-                  }
-                  className="w-full accent-amber-400 cursor-pointer"
-                />
-              </div>
-            )}
-
-            {node.action !== 'playSfx' && (
-              <div className="space-y-1.5 pt-0.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-300">Snap to Ground</span>
-                    <AmberYesNoSwitch
-                      id={`ss-node-snap-${node.id}`}
-                      label={`${node.name} snap to ground`}
-                      value={Boolean(node.snapToGround)}
-                      compact
-                      onChange={(next) =>
-                        onUpdate(node.id, (n) => ({ ...n, snapToGround: next }))
-                      }
-                    />
-                  </div>
-                  <input
-                    type="color"
-                    aria-label={`${node.name} tint color`}
-                    value={node.primaryColor || '#f59e0b'}
-                    onChange={(e) =>
-                      onUpdate(node.id, (n) => ({ ...n, primaryColor: e.target.value }))
-                    }
-                    className="w-7 h-5 bg-transparent border border-white/15 rounded cursor-pointer p-0"
-                  />
-                </div>
-                {node.sourceType !== 'particle' && node.sourceType !== 'vfx' && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-300">Bound To Cage</span>
-                    <AmberYesNoSwitch
-                      id={`ss-node-bound-${node.id}`}
-                      label={`${node.name} bound to cage`}
-                      guide={`${node.name} Bound To Cage | Keeps only this chained Sandstorm inside its own cage, independent of the main Sandstorm.`}
-                      value={
-                        node.boundToCage !== undefined
-                          ? node.boundToCage
-                          : Boolean(
-                              (
-                                node.importedConfig as
-                                  | { emitter?: { boundToCage?: boolean } }
-                                  | undefined
-                              )?.emitter?.boundToCage
-                            )
-                      }
-                      compact
-                      onChange={(next) =>
-                        onUpdate(node.id, (n) => ({ ...n, boundToCage: next }))
-                      }
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {depth < 4 && node.action !== 'playSfx' && (
-              <div className="flex flex-wrap gap-1 pt-1">
-                {TRIGGER_KINDS.map((ck) => (
-                  <button
-                    key={ck}
-                    type="button"
-                    onClick={() => onAddChild(node.id, ck)}
-                    className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-[#171a20] hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-[10px] font-medium text-slate-200 cursor-pointer"
-                  >
-                    <Plus className="w-2.5 h-2.5 text-amber-400" aria-hidden="true" />
-                    <span>{TRIGGER_META[ck].short}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Recursive child tree */}
-      {expanded && node.children && childCount > 0 && (
-        <div className="pl-2 ml-1.5 border-l border-amber-500/25 space-y-1.5">
-          {TRIGGER_KINDS.map((ck) =>
-            node.children![ck].map((child) => (
-              <TriggerNodeCard
-                key={child.id}
-                node={child}
-                kind={ck}
-                depth={depth + 1}
-                selectedId={selectedId}
-                onSelect={onSelect}
-                onUpdate={onUpdate}
-                onAddChild={onAddChild}
-              />
-            ))
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
-
 export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.memo(
   ({
     state,
@@ -733,17 +305,15 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
     recentEvents,
     unlockParameters = false,
   }) => {
-    const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-    const [chainTreeOpen, setChainTreeOpen] = useState(false);
     const [eventImportError, setEventImportError] = useState<string | null>(null);
     const eventFileInputRef = useRef<HTMLInputElement | null>(null);
     const pendingEventImport = useRef<{
       kind: SandstormTriggerKind;
       target: 'audio' | 'any_vfx';
       nodeId?: string;
+      action?: 'spawnParticle' | 'evolve';
     } | null>(null);
 
-    const totalTreeNodes = countSandstormTreeNodes(state.events);
     const advanced = state.events.advanced ?? DEFAULT_SANDSTORM_ADVANCED_EVENTS;
     const importedParticleIds = Object.keys(particleLibrary);
     const importedVfxIds = Object.keys(vfxLibrary);
@@ -809,15 +379,31 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
       });
     };
 
-    const makeDefaultSpawnVfxNode = (
+    const getEvolveNode = (
+      events: SandstormEventsConfig,
+      kind: SandstormTriggerKind
+    ): SandstormTriggerNode | undefined => {
+      const list = events[kind];
+      return (
+        list.find((n) => n.id === `ss-slot-${kind}-evolve`) ||
+        list.find((n) => n.action === 'evolve')
+      );
+    };
+
+    const makeDefaultEventNode = (
       kind: SandstormTriggerKind,
       p: SandstormProjectState,
+      action: 'spawnParticle' | 'evolve',
       idOverride?: string,
       patch?: Partial<SandstormTriggerNode>
     ): SandstormTriggerNode => ({
-      id: idOverride || `ss-vfx-${kind}-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      id:
+        idOverride ||
+        (action === 'evolve'
+          ? `ss-slot-${kind}-evolve`
+          : `ss-vfx-${kind}-${Date.now()}-${Math.floor(Math.random() * 999)}`),
       name: 'Sparkle',
-      action: 'evolve',
+      action,
       preset: 'Sparkle',
       sfxPreset: 'whoosh',
       sourceType: 'builtin',
@@ -834,9 +420,10 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
       ...patch,
     });
 
-    const upsertSpawnVfxNode = (
+    const upsertEventNode = (
       kind: SandstormTriggerKind,
       nodeId: string,
+      action: 'spawnParticle' | 'evolve',
       patch: Partial<SandstormTriggerNode>
     ) => {
       onChangeState((p) => {
@@ -855,7 +442,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           ...p,
           events: {
             ...p.events,
-            [kind]: [...list, makeDefaultSpawnVfxNode(kind, p, nodeId, patch)],
+            [kind]: [...list, makeDefaultEventNode(kind, p, action, nodeId, patch)],
           },
         };
       });
@@ -866,7 +453,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
         ...p,
         events: {
           ...p.events,
-          [kind]: [...p.events[kind], makeDefaultSpawnVfxNode(kind, p)],
+          [kind]: [...p.events[kind], makeDefaultEventNode(kind, p, 'spawnParticle')],
         },
       }));
     };
@@ -910,6 +497,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
     const applyUnifiedNodeValue = (
       kind: SandstormTriggerKind,
       nodeId: string,
+      action: 'spawnParticle' | 'evolve',
       encoded: string
     ) => {
       const colonIdx = encoded.indexOf(':');
@@ -917,9 +505,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
       const prefix = encoded.slice(0, colonIdx);
       const val = encoded.slice(colonIdx + 1);
       if (prefix === 'ss') {
-        upsertSpawnVfxNode(kind, nodeId, {
+        upsertEventNode(kind, nodeId, action, {
           enabled: true,
-          action: 'evolve',
+          action,
           sourceType: 'builtin',
           preset: val as SandstormCorePresetName,
           name: val,
@@ -928,9 +516,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           importedConfig: undefined,
         });
       } else if (prefix === 'vfx') {
-        upsertSpawnVfxNode(kind, nodeId, {
+        upsertEventNode(kind, nodeId, action, {
           enabled: true,
-          action: 'spawnParticle',
+          action,
           sourceType: 'vfx',
           name: val,
           boundToCage: undefined,
@@ -938,9 +526,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           importedConfig: undefined,
         });
       } else if (prefix === 'pt') {
-        upsertSpawnVfxNode(kind, nodeId, {
+        upsertEventNode(kind, nodeId, action, {
           enabled: true,
-          action: 'spawnParticle',
+          action,
           sourceType: 'particle',
           name: val,
           boundToCage: undefined,
@@ -949,9 +537,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
         });
       } else if (prefix === 'libvfx') {
         const libCfg = vfxLibrary[val];
-        upsertSpawnVfxNode(kind, nodeId, {
+        upsertEventNode(kind, nodeId, action, {
           enabled: true,
-          action: 'spawnParticle',
+          action,
           sourceType: 'vfx',
           boundToCage: undefined,
           importedIdentifier: val,
@@ -960,9 +548,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
         });
       } else if (prefix === 'libpt') {
         const libCfg = particleLibrary[val];
-        upsertSpawnVfxNode(kind, nodeId, {
+        upsertEventNode(kind, nodeId, action, {
           enabled: true,
-          action: 'spawnParticle',
+          action,
           sourceType: 'particle',
           boundToCage: undefined,
           importedIdentifier: val,
@@ -975,10 +563,11 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
     const triggerEventImport = (
       kind: SandstormTriggerKind,
       target: 'audio' | 'any_vfx',
-      nodeId?: string
+      nodeId?: string,
+      action: 'spawnParticle' | 'evolve' = 'spawnParticle'
     ) => {
       setEventImportError(null);
-      pendingEventImport.current = { kind, target, nodeId };
+      pendingEventImport.current = { kind, target, nodeId, action };
       if (eventFileInputRef.current) {
         eventFileInputRef.current.accept =
           target === 'audio'
@@ -1014,8 +603,12 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           return;
         }
 
+        const slotAction: 'spawnParticle' | 'evolve' = pending.action ?? 'spawnParticle';
         const targetNodeId =
-          pending.nodeId || `ss-vfx-${pending.kind}-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+          pending.nodeId ||
+          (slotAction === 'evolve'
+            ? `ss-slot-${pending.kind}-evolve`
+            : `ss-vfx-${pending.kind}-${Date.now()}-${Math.floor(Math.random() * 999)}`);
 
         try {
           const rawObj = JSON.parse(text) as Record<string, unknown>;
@@ -1025,9 +618,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
 
           if (isSandstorm) {
             const parsedSs = parseSandstormModJson(text);
-            upsertSpawnVfxNode(pending.kind, targetNodeId, {
+            upsertEventNode(pending.kind, targetNodeId, slotAction, {
               enabled: true,
-              action: 'evolve',
+              action: slotAction,
               sourceType: 'imported',
               preset: parsedSs.preset,
               boundToCage: undefined,
@@ -1041,9 +634,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               library: vfxLibrary,
             });
             onRegisterLibraryVfx?.(parsedVfx);
-            upsertSpawnVfxNode(pending.kind, targetNodeId, {
+            upsertEventNode(pending.kind, targetNodeId, slotAction, {
               enabled: true,
-              action: 'spawnParticle',
+              action: slotAction,
               sourceType: 'vfx',
               importedIdentifier: parsedVfx.identifier,
               importedConfig: parsedVfx,
@@ -1055,9 +648,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               library: particleLibrary,
             });
             onRegisterLibraryParticle?.(parsedParticle);
-            upsertSpawnVfxNode(pending.kind, targetNodeId, {
+            upsertEventNode(pending.kind, targetNodeId, slotAction, {
               enabled: true,
-              action: 'spawnParticle',
+              action: slotAction,
               sourceType: 'particle',
               importedIdentifier: parsedParticle.identifier,
               importedConfig: parsedParticle,
@@ -1075,58 +668,6 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
       } else {
         reader.readAsText(file);
       }
-    };
-
-    const handleUpdateNode = (
-      id: string,
-      updater: (n: SandstormTriggerNode) => SandstormTriggerNode | null
-    ) => {
-      onChangeState((p) => ({
-        ...p,
-        events: updateNodeInEvents(p.events, id, updater),
-      }));
-    };
-
-    const handleAddNode = (parentId: string | null, kind: SandstormTriggerKind) => {
-      const uid = `ss-${Date.now()}-${Math.floor(Math.random() * 999)}`;
-      const action: SandstormTriggerAction =
-        kind === 'atSpawn'
-          ? 'spawnParticle'
-          : kind === 'atLifetime'
-            ? 'evolve'
-            : kind === 'atCollision'
-              ? 'spawnParticle'
-              : 'spawnParticle';
-      const preset =
-        kind === 'atSpawn'
-          ? 'Sparkle'
-          : kind === 'atLifetime'
-            ? 'Circle'
-            : kind === 'atCollision'
-              ? 'Splat'
-              : 'Explosion';
-      const newNode: SandstormTriggerNode = {
-        id: uid,
-        name: `${preset}_Child`,
-        action,
-        preset,
-        sfxPreset: 'sparkle',
-        enabled: true,
-        delaySec: kind === 'atSpawn' ? 0 : kind === 'atLifetime' ? 0.35 : 0.7,
-        triggerPoint: kind === 'atLifetime' ? 0.5 : undefined,
-        offsetPos: [0, 0, 0],
-        inheritedVelocity: 0.2,
-        scaleMultiplier: 1.0,
-        particleCount: 20,
-        primaryColor: state.fluid.primaryColor,
-        secondaryColor: state.fluid.secondaryColor,
-        accentColor: state.fluid.accentColor,
-      };
-      onChangeState((p) => ({
-        ...p,
-        events: addChildInEvents(p.events, parentId, kind, newNode),
-      }));
-      setSelectedNodeId(uid);
     };
 
     const applyCollideTarget = (target: SandstormCollideTarget) => {
@@ -2406,7 +1947,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   Custom Events & Chained Particles
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Chain SFX and any Vanilla, Blockstorm VFX, or Sandstorm FX with Add Another.
+                  Chain SFX and any Vanilla, Blockstorm VFX, or Sandstorm FX with Spawn Another.
                 </p>
               </div>
 
@@ -2422,13 +1963,15 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               {TRIGGER_KINDS.map((kind) => {
                 const meta = TRIGGER_META[kind];
                 const sfxNode = getSfxNode(state.events, kind);
-                const spawnNodes = state.events[kind].filter((n) => n.action !== 'playSfx');
+                const spawnNodes = state.events[kind].filter((n) => n.action === 'spawnParticle');
+                const evolveNode = getEvolveNode(state.events, kind);
+                const evolveNodeId = evolveNode?.id || `ss-slot-${kind}-evolve`;
                 const displayedSpawnRows: { nodeId: string; node?: SandstormTriggerNode }[] =
                   spawnNodes.length > 0
                     ? spawnNodes.map((n) => ({ nodeId: n.id, node: n }))
                     : [{ nodeId: `ss-slot-${kind}-spawn-0`, node: undefined }];
                 const lifeTriggerPoint =
-                  spawnNodes[0]?.triggerPoint ?? sfxNode?.triggerPoint ?? 0.5;
+                  spawnNodes[0]?.triggerPoint ?? evolveNode?.triggerPoint ?? sfxNode?.triggerPoint ?? 0.5;
 
                 return (
                   <div
@@ -2525,7 +2068,10 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                               value={Boolean(node?.enabled)}
                               compact
                               onChange={(v) =>
-                                upsertSpawnVfxNode(kind, nodeId, { enabled: v })
+                                upsertEventNode(kind, nodeId, 'spawnParticle', {
+                                  enabled: v,
+                                  action: 'spawnParticle',
+                                })
                               }
                             />
                             <span className="text-xs text-slate-200 truncate">Spawn VFX</span>
@@ -2534,7 +2080,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                             <button
                               type="button"
                               data-guide={`${meta.label} Import VFX | Imports any .particle.json, .vfx.json, or .sandstorm.json file into this slot.`}
-                              onClick={() => triggerEventImport(kind, 'any_vfx', nodeId)}
+                              onClick={() => triggerEventImport(kind, 'any_vfx', nodeId, 'spawnParticle')}
                               className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-amber-300 cursor-pointer shrink-0"
                             >
                               <Upload className="w-3 h-3" aria-hidden="true" />
@@ -2565,9 +2111,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                   type="button"
                                   data-guide="Use Preset | Switches this imported Sandstorm JSON back to a built-in preset dropdown."
                                   onClick={() =>
-                                    upsertSpawnVfxNode(kind, nodeId, {
+                                    upsertEventNode(kind, nodeId, 'spawnParticle', {
                                       sourceType: 'builtin',
-                                      action: 'evolve',
+                                      action: 'spawnParticle',
                                       preset: 'Sparkle',
                                       name: 'Sparkle',
                                       boundToCage: undefined,
@@ -2586,7 +2132,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                 data-guide={`${meta.label} VFX Target | Pick a Sandstorm FX, Blockstorm VFX, Vanilla particle, or imported JSON to fire.`}
                                 value={getUnifiedNodeValue(node)}
                                 onChange={(e) =>
-                                  applyUnifiedNodeValue(kind, nodeId, e.target.value)
+                                  applyUnifiedNodeValue(kind, nodeId, 'spawnParticle', e.target.value)
                                 }
                                 className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
                               >
@@ -2670,7 +2216,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                 }
                                 compact
                                 onChange={(v) =>
-                                  upsertSpawnVfxNode(kind, nodeId, { boundToCage: v })
+                                  upsertEventNode(kind, nodeId, 'spawnParticle', { boundToCage: v })
                                 }
                               />
                             </div>
@@ -2678,17 +2224,169 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                       </div>
                     ))}
 
-                    {/* Add Another button beneath Spawn VFX rows */}
+                    {/* Spawn Another button beneath Spawn VFX rows */}
                     <button
                       type="button"
                       data-testid={`ss-add-another-${kind}`}
-                      data-guide={`Add Another (${meta.label}) | Appends another Spawn VFX / Import slot to fire at ${meta.label}.`}
+                      data-guide={`Spawn Another (${meta.label}) | Appends another Spawn VFX / Import slot to fire at ${meta.label}.`}
                       onClick={() => addSpawnVfxRow(kind)}
                       className="w-full mt-1 py-1 px-2 flex items-center justify-center gap-1 rounded bg-[#171a20] hover:bg-amber-500/15 border border-dashed border-white/15 hover:border-amber-400/50 text-[10.5px] font-semibold text-amber-200 cursor-pointer"
                     >
                       <Plus className="w-3 h-3 text-amber-400" aria-hidden="true" />
-                      <span>Add Another</span>
+                      <span>Spawn Another</span>
                     </button>
+
+                    {/* Evolve row beneath Spawn VFX */}
+                    <div className="space-y-1.5 pt-2 border-t border-white/5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <AmberYesNoSwitch
+                            id={`ss-ev-${kind}-evolve`}
+                            label={`${meta.label} Evolve`}
+                            guide={`${meta.label} Evolve | Transforms particles into another Sandstorm FX, Blockstorm VFX, or Vanilla particle when ${meta.label} triggers.`}
+                            value={Boolean(evolveNode?.enabled)}
+                            compact
+                            onChange={(v) =>
+                              upsertEventNode(kind, evolveNodeId, 'evolve', {
+                                enabled: v,
+                                action: 'evolve',
+                              })
+                            }
+                          />
+                          <span className="text-xs text-slate-200 truncate">Evolve</span>
+                        </div>
+                        <button
+                          type="button"
+                          data-guide={`${meta.label} Import Evolve | Imports a .particle.json, .vfx.json, or .sandstorm.json file to evolve into.`}
+                          onClick={() => triggerEventImport(kind, 'any_vfx', evolveNodeId, 'evolve')}
+                          className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-amber-300 cursor-pointer shrink-0"
+                        >
+                          <Upload className="w-3 h-3" aria-hidden="true" />
+                          <span>Import</span>
+                        </button>
+                      </div>
+
+                      {evolveNode?.enabled && (
+                        <div className="pl-2 flex items-center justify-between gap-2">
+                          {evolveNode.sourceType === 'imported' && evolveNode.importedIdentifier ? (
+                            <>
+                              <span className="text-[11px] font-mono text-amber-300 truncate">
+                                JSON: {evolveNode.importedIdentifier}
+                              </span>
+                              <button
+                                type="button"
+                                data-guide="Use Preset | Switches this imported Evolve JSON back to a built-in preset dropdown."
+                                onClick={() =>
+                                  upsertEventNode(kind, evolveNodeId, 'evolve', {
+                                    sourceType: 'builtin',
+                                    action: 'evolve',
+                                    preset: 'Sparkle',
+                                    name: 'Sparkle',
+                                    boundToCage: undefined,
+                                    importedIdentifier: undefined,
+                                    importedConfig: undefined,
+                                  })
+                                }
+                                className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                              >
+                                Use Preset
+                              </button>
+                            </>
+                          ) : (
+                            <select
+                              aria-label={`${meta.label} Evolve target`}
+                              data-guide={`${meta.label} Evolve Target | Pick a Sandstorm FX, Blockstorm VFX, Vanilla particle, or imported JSON to evolve into.`}
+                              value={getUnifiedNodeValue(evolveNode)}
+                              onChange={(e) =>
+                                applyUnifiedNodeValue(kind, evolveNodeId, 'evolve', e.target.value)
+                              }
+                              className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
+                            >
+                              {(importedVfxIds.length > 0 ||
+                                importedParticleIds.length > 0 ||
+                                Boolean(evolveNode.importedIdentifier && evolveNode.importedConfig)) && (
+                                <optgroup label="Imported / Saved">
+                                  {Boolean(evolveNode.importedIdentifier && evolveNode.importedConfig) &&
+                                    evolveNode.sourceType === 'vfx' &&
+                                    !importedVfxIds.includes(evolveNode.importedIdentifier!) && (
+                                      <option value={`libvfx:${evolveNode.importedIdentifier}`}>
+                                        [VFX] {evolveNode.importedIdentifier}
+                                      </option>
+                                    )}
+                                  {Boolean(evolveNode.importedIdentifier && evolveNode.importedConfig) &&
+                                    evolveNode.sourceType === 'particle' &&
+                                    !importedParticleIds.includes(evolveNode.importedIdentifier!) && (
+                                      <option value={`libpt:${evolveNode.importedIdentifier}`}>
+                                        [Particle] {evolveNode.importedIdentifier}
+                                      </option>
+                                    )}
+                                  {importedVfxIds.map((id) => (
+                                    <option key={`libvfx:${id}`} value={`libvfx:${id}`}>
+                                      [VFX] {id}
+                                    </option>
+                                  ))}
+                                  {importedParticleIds.map((id) => (
+                                    <option key={`libpt:${id}`} value={`libpt:${id}`}>
+                                      [Particle] {id}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              <optgroup label="Sandstorm Core Presets">
+                                {SANDSTORM_CORE_PRESETS.map((cp) => (
+                                  <option key={`ss:${cp}`} value={`ss:${cp}`}>
+                                    {cp}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="Blockstorm VFX Presets">
+                                {VFX_PRESETS.map((vp) => (
+                                  <option key={`vfx:${vp}`} value={`vfx:${vp}`}>
+                                    {vp}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="Vanilla Particle Presets">
+                                {FLOW_PRESETS.filter((fp) => fp !== 'Custom').map((fp) => (
+                                  <option key={`pt:${fp}`} value={`pt:${fp}`}>
+                                    {fp}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            </select>
+                          )}
+                        </div>
+                      )}
+                      {evolveNode?.enabled &&
+                        evolveNode.sourceType !== 'particle' &&
+                        evolveNode.sourceType !== 'vfx' && (
+                          <div className="pl-2 flex items-center justify-between gap-2 pt-0.5">
+                            <span className="text-[10.5px] text-slate-400">
+                              Evolve Bound To Cage
+                            </span>
+                            <AmberYesNoSwitch
+                              id={`ss-ev-${kind}-evolve-bound`}
+                              label={`${meta.label} Evolve Bound To Cage`}
+                              guide={`${meta.label} Evolve Bound To Cage | Keeps only this evolved Sandstorm inside its own cage, separate from the main Sandstorm.`}
+                              value={
+                                evolveNode.boundToCage !== undefined
+                                  ? evolveNode.boundToCage
+                                  : Boolean(
+                                      (
+                                        evolveNode.importedConfig as
+                                          | { emitter?: { boundToCage?: boolean } }
+                                          | undefined
+                                      )?.emitter?.boundToCage
+                                    )
+                              }
+                              compact
+                              onChange={(v) =>
+                                upsertEventNode(kind, evolveNodeId, 'evolve', { boundToCage: v })
+                              }
+                            />
+                          </div>
+                        )}
+                    </div>
 
                     {kind === 'atLifetime' && (
                       <div className="pt-1.5 border-t border-white/5">
@@ -2721,67 +2419,6 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   </div>
                 );
               })}
-
-              {/* Collapsible Nested Chain Tree (preserves multi-stage chains like Nuke Star Chain) */}
-              <div className="rounded-md bg-[#121418] border border-white/10">
-                <button
-                  type="button"
-                  data-guide="Nested Chain Nodes | Opens the multi-stage trigger tree (used by presets like Nuke Star Chain)."
-                  onClick={() => setChainTreeOpen((prev) => !prev)}
-                  className="w-full flex items-center justify-between px-3 py-2 text-[11px] font-semibold text-slate-200 hover:text-white cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5">
-                    {chainTreeOpen ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                    )}
-                    <span>Nested Chain Nodes</span>
-                  </span>
-                  <span className="font-mono text-amber-300 tabular-nums">
-                    {totalTreeNodes} nodes
-                  </span>
-                </button>
-                {chainTreeOpen && (
-                  <div className="px-2.5 pb-2.5 space-y-2 border-t border-white/10 pt-2">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {TRIGGER_KINDS.map((kind) => (
-                        <button
-                          key={kind}
-                          type="button"
-                          onClick={() => handleAddNode(null, kind)}
-                          className="inline-flex items-center justify-center gap-1 py-1 px-2 rounded bg-[#171a20] hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-[10px] font-semibold text-slate-200 cursor-pointer whitespace-nowrap"
-                        >
-                          <Plus className="w-3 h-3 text-amber-400" aria-hidden="true" />
-                          <span>{TRIGGER_META[kind].short}</span>
-                        </button>
-                      ))}
-                    </div>
-                    {totalTreeNodes === 0 ? (
-                      <p className="text-[10.5px] text-slate-400 text-center py-2">
-                        No chained nodes yet.
-                      </p>
-                    ) : (
-                      <div className="pl-2 ml-1 border-l border-amber-500/30 space-y-2">
-                        {TRIGGER_KINDS.map((kind) =>
-                          state.events[kind].map((node) => (
-                            <TriggerNodeCard
-                              key={node.id}
-                              node={node}
-                              kind={kind}
-                              depth={1}
-                              selectedId={selectedNodeId}
-                              onSelect={setSelectedNodeId}
-                              onUpdate={handleUpdateNode}
-                              onAddChild={handleAddNode}
-                            />
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
 
               {/* Advanced Events */}
               <div className="space-y-3 pt-3 border-t border-white/10">

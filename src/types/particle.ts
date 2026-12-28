@@ -186,6 +186,8 @@ export interface PhysicsSettings {
   boundingBox: boolean;
   ghostParticles: boolean;
   entityBased: boolean;
+  hollowBehind?: boolean;
+  skipThrough?: boolean;
   bounciness: number; // 0 - 1
   friction: number; // 0 - 1
 }
@@ -205,21 +207,25 @@ export interface ParticleEventsConfig {
     playSfx: EventImportRef;
     spawnParticle: EventImportRef;
     evolve: EventImportRef;
+    extraSpawns?: EventImportRef[];
   };
   atSpawn: {
     playSfx: EventImportRef;
     spawnParticle: EventImportRef;
+    extraSpawns?: EventImportRef[];
   };
   atLifetime: {
     playSfx: EventImportRef;
     spawnParticle: EventImportRef;
     evolve: EventImportRef;
     triggerProgress: number; // 0.1 - 0.95 of lifetime
+    extraSpawns?: EventImportRef[];
   };
   atCollision: {
     playSfx: EventImportRef;
     spawnParticle: EventImportRef;
     evolve: EventImportRef;
+    extraSpawns?: EventImportRef[];
   };
   advanced: {
     triggerOnBounceCount: number; // 0 = off, 1..10

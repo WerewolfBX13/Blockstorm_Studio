@@ -8,7 +8,8 @@ import { createInitialProjectState, PRESET_DEFINITIONS } from './presets';
 import { computeOrbitOffset } from './orbitMath';
 import { sampleVariedParticleColor } from '../utils/colorRamp';
 
-export const MAX_CHAIN_DEPTH = 4;
+export const MAX_CHAIN_DEPTH = 8;
+const MAX_SIM_PARTICLES = 25000;
 
 export interface SimParticle {
   id: number;
@@ -32,6 +33,7 @@ export interface SimParticle {
   tintHex: string;
   depth: number;
   isChild?: boolean;
+  hiddenByCollider?: boolean;
   config: ParticleProjectState;
 }
 
@@ -43,6 +45,82 @@ export interface ColliderBox {
   maxY: number;
   maxZ: number;
   kind: 'block' | 'entity';
+}
+
+export function isPointInsideBox(
+  px: number,
+  py: number,
+  pz: number,
+  box: ColliderBox,
+  pad = 0
+): boolean {
+  return (
+    px >= box.minX - pad &&
+    px <= box.maxX + pad &&
+    py >= box.minY - pad &&
+    py <= box.maxY + pad &&
+    pz >= box.minZ - pad &&
+    pz <= box.maxZ + pad
+  );
+}
+
+/**
+ * Returns true if the line segment from origin (ox, oy, oz) to particle (px, py, pz)
+ * intersects the given AABB collider strictly before reaching the particle (casting a shadow behind it).
+ * Flat floor slabs (maxY <= 0.05) are ignored when the particle is above the floor so they never hollow everything above ground.
+ */
+export function isSegmentOccludedByBox(
+  ox: number,
+  oy: number,
+  oz: number,
+  px: number,
+  py: number,
+  pz: number,
+  box: ColliderBox
+): boolean {
+  if (box.maxY <= 0.05 && oy >= 0 && py >= 0) return false;
+  const dx = px - ox;
+  const dy = py - oy;
+  const dz = pz - oz;
+  let tMin = 0;
+  let tMax = 1;
+
+  const checkAxis = (o: number, d: number, bMin: number, bMax: number): boolean => {
+    if (Math.abs(d) < 1e-6) {
+      return o >= bMin && o <= bMax;
+    }
+    let t1 = (bMin - o) / d;
+    let t2 = (bMax - o) / d;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    return tMin <= tMax;
+  };
+
+  if (!checkAxis(ox, dx, box.minX, box.maxX)) return false;
+  if (!checkAxis(oy, dy, box.minY, box.maxY)) return false;
+  if (!checkAxis(oz, dz, box.minZ, box.maxZ)) return false;
+
+  // Must enter at or after origin and reach inside/exit strictly before arriving at particle
+  return tMax > 0.001 && tMin < 0.999 && tMin > 0.001;
+}
+
+function getAllEventSpawns(trigger: {
+  spawnParticle: EventImportRef;
+  extraSpawns?: EventImportRef[];
+}): EventImportRef[] {
+  const list: EventImportRef[] = [];
+  if (trigger.spawnParticle.enabled) list.push(trigger.spawnParticle);
+  if (Array.isArray(trigger.extraSpawns)) {
+    for (const ref of trigger.extraSpawns) {
+      if (ref && ref.enabled) list.push(ref);
+    }
+  }
+  return list;
 }
 
 export interface SimulationCallbacks {
@@ -956,7 +1034,7 @@ export class ParticleSimulationEngine {
     library?: Record<string, ParticleProjectState>,
     options?: { preserveLocation?: boolean; orbitAngle?: number }
   ) {
-    if (depth > MAX_CHAIN_DEPTH || this.particles.length >= 10000) return;
+    if (depth > MAX_CHAIN_DEPTH || this.particles.length >= MAX_SIM_PARTICLES) return;
 
     let childConfig: ParticleProjectState;
     if (eventRef && typeof eventRef === 'object') {
@@ -990,7 +1068,7 @@ export class ParticleSimulationEngine {
       oz += dz;
     }
 
-    const toSpawn = Math.min(count, 10000 - this.particles.length);
+    const toSpawn = Math.min(count, MAX_SIM_PARTICLES - this.particles.length);
 
     for (let i = 0; i < toSpawn; i++) {
       const { lx, ly, lz, vx, vy, vz } = this.computeLocalOffsetAndVelocity(childConfig);
@@ -1026,20 +1104,22 @@ export class ParticleSimulationEngine {
       this.particles.push(p);
       callbacks?.onSpawn?.(p.x, p.y, p.z, childConfig);
 
-      // Recursive At Spawn particle chaining if the child config itself has atSpawn.spawnParticle enabled
-      if (depth < MAX_CHAIN_DEPTH && childConfig.events.atSpawn.spawnParticle.enabled) {
-        this.spawnChildBurst(
-          p.x,
-          p.y,
-          p.z,
-          childConfig.events.atSpawn.spawnParticle,
-          2,
-          undefined,
-          depth + 1,
-          childConfig,
-          callbacks,
-          library
-        );
+      // Recursive At Spawn particle chaining if the child config itself has atSpawn spawns enabled
+      if (depth < MAX_CHAIN_DEPTH) {
+        for (const spawnRef of getAllEventSpawns(childConfig.events.atSpawn)) {
+          this.spawnChildBurst(
+            p.x,
+            p.y,
+            p.z,
+            spawnRef,
+            2,
+            undefined,
+            depth + 1,
+            childConfig,
+            callbacks,
+            library
+          );
+        }
       }
     }
   }
@@ -1066,7 +1146,7 @@ export class ParticleSimulationEngine {
     }
   ) {
     const depth = options?.depth ?? 1;
-    if (depth > MAX_CHAIN_DEPTH || this.particles.length >= 10000) return;
+    if (depth > MAX_CHAIN_DEPTH || this.particles.length >= MAX_SIM_PARTICLES) return;
 
     const childConfig =
       eventRef && typeof eventRef === 'object'
@@ -1277,33 +1357,37 @@ export class ParticleSimulationEngine {
           for (let b = 0; b < desiredBurst; b++) {
             const created = this.spawnOne(state, callbacks);
             if (!created) break;
-            if (state.events.atSpawn.spawnParticle.enabled && childBursts < 30) {
+            const atSpawnRefs = getAllEventSpawns(state.events.atSpawn);
+            if (atSpawnRefs.length > 0 && childBursts < 30) {
               childBursts++;
-              if ((state.events.advanced.spawnSource ?? 'emitter') === 'emitter') {
-                const eo = this.getEffectiveOrigin(state);
-                this.spawnChainedParticleEmitter(
-                  eo.x,
-                  eo.y,
-                  eo.z,
-                  state.events.atSpawn.spawnParticle,
-                  state,
-                  callbacks,
-                  library,
-                  { key: 'root:atSpawn', depth: 1, useConfigLocation: true, burstCount: 2 }
-                );
-              } else {
-                this.spawnChildBurst(
-                  created.x,
-                  created.y,
-                  created.z,
-                  state.events.atSpawn.spawnParticle,
-                  2,
-                  undefined,
-                  1,
-                  state,
-                  callbacks,
-                  library
-                );
+              for (let sr = 0; sr < atSpawnRefs.length; sr++) {
+                const ref = atSpawnRefs[sr];
+                if ((state.events.advanced.spawnSource ?? 'emitter') === 'emitter') {
+                  const eo = this.getEffectiveOrigin(state);
+                  this.spawnChainedParticleEmitter(
+                    eo.x,
+                    eo.y,
+                    eo.z,
+                    ref,
+                    state,
+                    callbacks,
+                    library,
+                    { key: `root:atSpawn:${sr}`, depth: 1, useConfigLocation: true, burstCount: 2 }
+                  );
+                } else {
+                  this.spawnChildBurst(
+                    created.x,
+                    created.y,
+                    created.z,
+                    ref,
+                    2,
+                    undefined,
+                    1,
+                    state,
+                    callbacks,
+                    library
+                  );
+                }
               }
             }
           }
@@ -1322,25 +1406,27 @@ export class ParticleSimulationEngine {
           if (!created) break;
           spawnedThisStep++;
 
-          if (state.events.atSpawn.spawnParticle.enabled) {
+          const atSpawnRefs = getAllEventSpawns(state.events.atSpawn);
+          for (let sr = 0; sr < atSpawnRefs.length; sr++) {
+            const ref = atSpawnRefs[sr];
             if ((state.events.advanced.spawnSource ?? 'emitter') === 'emitter') {
               const eo = this.getEffectiveOrigin(state);
               this.spawnChainedParticleEmitter(
                 eo.x,
                 eo.y,
                 eo.z,
-                state.events.atSpawn.spawnParticle,
+                ref,
                 state,
                 callbacks,
                 library,
-                { key: 'root:atSpawn', depth: 1, useConfigLocation: true, burstCount: 3 }
+                { key: `root:atSpawn:${sr}`, depth: 1, useConfigLocation: true, burstCount: 3 }
               );
             } else {
               this.spawnChildBurst(
                 created.x,
                 created.y,
                 created.z,
-                state.events.atSpawn.spawnParticle,
+                ref,
                 3,
                 undefined,
                 1,
@@ -1369,7 +1455,7 @@ export class ParticleSimulationEngine {
             : 1 / Math.max(2, em.config.emission.spawnSpeed * 12);
         em.spawnAccumulator += clampedDt;
         let countNow = 0;
-        while (em.spawnAccumulator >= interval && countNow < 24 && this.particles.length < 10000) {
+        while (em.spawnAccumulator >= interval && countNow < 24 && this.particles.length < MAX_SIM_PARTICLES) {
           em.spawnAccumulator -= interval;
           countNow++;
           this.spawnChildBurst(
@@ -1411,12 +1497,12 @@ export class ParticleSimulationEngine {
       if (p.age >= p.lifetime) {
         callbacks?.onDeath?.(p.x, p.y, p.z, cfg);
         if (p.depth < MAX_CHAIN_DEPTH) {
-          if (cfg.events.atDeath.spawnParticle.enabled) {
+          for (const spawnRef of getAllEventSpawns(cfg.events.atDeath)) {
             this.spawnChildBurst(
               p.x,
               p.y,
               p.z,
-              cfg.events.atDeath.spawnParticle,
+              spawnRef,
               8,
               cfg.events.advanced.chainChildOnEvolve ? { vx: p.vx, vy: p.vy, vz: p.vz } : undefined,
               p.depth + 1,
@@ -1452,12 +1538,12 @@ export class ParticleSimulationEngine {
         callbacks?.onLifetime?.(p.x, p.y, p.z, cfg);
 
         if (p.depth < MAX_CHAIN_DEPTH) {
-          if (cfg.events.atLifetime.spawnParticle.enabled) {
+          for (const spawnRef of getAllEventSpawns(cfg.events.atLifetime)) {
             this.spawnChildBurst(
               p.x,
               p.y,
               p.z,
-              cfg.events.atLifetime.spawnParticle,
+              spawnRef,
               5,
               cfg.events.advanced.chainChildOnEvolve ? { vx: p.vx, vy: p.vy, vz: p.vz } : undefined,
               p.depth + 1,
@@ -1590,74 +1676,103 @@ export class ParticleSimulationEngine {
 
       let collided = false;
       let collidedKind: 'block' | 'entity' = 'block';
+      let hiddenByCollider = false;
       const radius = Math.max(0.05, p.size * 0.35);
+      const isHollow = Boolean(activeCfg.physics.hollowBehind);
+      const isSkip = Boolean(activeCfg.physics.skipThrough);
 
-      for (let c = 0; c < activeColliders.length; c++) {
-        const box = activeColliders[c];
-        if (
-          nextX + radius >= box.minX &&
-          nextX - radius <= box.maxX &&
-          nextY + radius >= box.minY &&
-          nextY - radius <= box.maxY &&
-          nextZ + radius >= box.minZ &&
-          nextZ - radius <= box.maxZ
-        ) {
-          collided = true;
-          collidedKind = box.kind;
-
-          if (activeCfg.physics.boundingBox) {
-            const overlapLeft = Math.abs(nextX + radius - box.minX);
-            const overlapRight = Math.abs(box.maxX - (nextX - radius));
-            const overlapBottom = Math.abs(nextY + radius - box.minY);
-            const overlapTop = Math.abs(box.maxY - (nextY - radius));
-            const overlapBack = Math.abs(nextZ + radius - box.minZ);
-            const overlapFront = Math.abs(box.maxZ - (nextZ - radius));
-
-            const minOverlap = Math.min(
-              overlapLeft,
-              overlapRight,
-              overlapBottom,
-              overlapTop,
-              overlapBack,
-              overlapFront
-            );
-
-            const bounce = activeCfg.physics.bounciness;
-            const keep = 1 - activeCfg.physics.friction;
-
-            if (minOverlap === overlapTop || minOverlap === overlapBottom) {
-              p.vy = -p.vy * bounce;
-              p.vx *= keep;
-              p.vz *= keep;
-              p.y = minOverlap === overlapTop ? box.maxY + radius : box.minY - radius;
-            } else if (minOverlap === overlapLeft || minOverlap === overlapRight) {
-              p.vx = -p.vx * bounce;
-              p.vy *= keep;
-              p.vz *= keep;
-              p.x = minOverlap === overlapRight ? box.maxX + radius : box.minX - radius;
-            } else {
-              p.vz = -p.vz * bounce;
-              p.vx *= keep;
-              p.vy *= keep;
-              p.z = minOverlap === overlapFront ? box.maxZ + radius : box.minZ - radius;
-            }
-
-            if (
-              activeCfg.useCustomDirections &&
-              activeCfg.customDirections.includes('Opposite Direction')
-            ) {
-              p.vx *= 1.15;
-              p.vy *= 1.15;
-              p.vz *= 1.15;
-            }
-          } else {
-            p.vx = 0;
-            p.vy = 0;
-            p.vz = 0;
+      if (isHollow || isSkip) {
+        const effOrigin = this.getEffectiveOrigin(state);
+        const origX = p.depth === 0 ? effOrigin.x : p.originX;
+        const origY = p.depth === 0 ? effOrigin.y : p.originY;
+        const origZ = p.depth === 0 ? effOrigin.z : p.originZ;
+        for (let c = 0; c < activeColliders.length; c++) {
+          const box = activeColliders[c];
+          if (isSkip && isPointInsideBox(nextX, nextY, nextZ, box, radius * 0.25)) {
+            hiddenByCollider = true;
+            collided = true;
+            collidedKind = box.kind;
+            break;
           }
-          break;
+          if (isHollow && isSegmentOccludedByBox(origX, origY, origZ, nextX, nextY, nextZ, box)) {
+            hiddenByCollider = true;
+            collided = true;
+            collidedKind = box.kind;
+            break;
+          }
+        }
+        p.x = nextX;
+        p.y = nextY;
+        p.z = nextZ;
+      } else {
+        for (let c = 0; c < activeColliders.length; c++) {
+          const box = activeColliders[c];
+          if (
+            nextX + radius >= box.minX &&
+            nextX - radius <= box.maxX &&
+            nextY + radius >= box.minY &&
+            nextY - radius <= box.maxY &&
+            nextZ + radius >= box.minZ &&
+            nextZ - radius <= box.maxZ
+          ) {
+            collided = true;
+            collidedKind = box.kind;
+
+            if (activeCfg.physics.boundingBox) {
+              const overlapLeft = Math.abs(nextX + radius - box.minX);
+              const overlapRight = Math.abs(box.maxX - (nextX - radius));
+              const overlapBottom = Math.abs(nextY + radius - box.minY);
+              const overlapTop = Math.abs(box.maxY - (nextY - radius));
+              const overlapBack = Math.abs(nextZ + radius - box.minZ);
+              const overlapFront = Math.abs(box.maxZ - (nextZ - radius));
+
+              const minOverlap = Math.min(
+                overlapLeft,
+                overlapRight,
+                overlapBottom,
+                overlapTop,
+                overlapBack,
+                overlapFront
+              );
+
+              const bounce = activeCfg.physics.bounciness;
+              const keep = 1 - activeCfg.physics.friction;
+
+              if (minOverlap === overlapTop || minOverlap === overlapBottom) {
+                p.vy = -p.vy * bounce;
+                p.vx *= keep;
+                p.vz *= keep;
+                p.y = minOverlap === overlapTop ? box.maxY + radius : box.minY - radius;
+              } else if (minOverlap === overlapLeft || minOverlap === overlapRight) {
+                p.vx = -p.vx * bounce;
+                p.vy *= keep;
+                p.vz *= keep;
+                p.x = minOverlap === overlapRight ? box.maxX + radius : box.minX - radius;
+              } else {
+                p.vz = -p.vz * bounce;
+                p.vx *= keep;
+                p.vy *= keep;
+                p.z = minOverlap === overlapFront ? box.maxZ + radius : box.minZ - radius;
+              }
+
+              if (
+                activeCfg.useCustomDirections &&
+                activeCfg.customDirections.includes('Opposite Direction')
+              ) {
+                p.vx *= 1.15;
+                p.vy *= 1.15;
+                p.vz *= 1.15;
+              }
+            } else {
+              p.vx = 0;
+              p.vy = 0;
+              p.vz = 0;
+            }
+            break;
+          }
         }
       }
+      p.hiddenByCollider = hiddenByCollider;
 
       if (collided) {
         p.bounces += 1;
@@ -1669,12 +1784,12 @@ export class ParticleSimulationEngine {
           callbacks?.onCollision?.(p.x, p.y, p.z, collidedKind, activeCfg);
 
           if (p.depth < MAX_CHAIN_DEPTH) {
-            if (activeCfg.events.atCollision.spawnParticle.enabled) {
+            for (const spawnRef of getAllEventSpawns(activeCfg.events.atCollision)) {
               this.spawnChildBurst(
                 p.x,
                 p.y,
                 p.z,
-                activeCfg.events.atCollision.spawnParticle,
+                spawnRef,
                 6,
                 { vx: p.vx, vy: p.vy, vz: p.vz },
                 p.depth + 1,
@@ -1693,12 +1808,12 @@ export class ParticleSimulationEngine {
         if (activeCfg.events.advanced.killOnCollision) {
           callbacks?.onDeath?.(p.x, p.y, p.z, activeCfg);
           if (p.depth < MAX_CHAIN_DEPTH) {
-            if (activeCfg.events.atDeath.spawnParticle.enabled) {
+            for (const spawnRef of getAllEventSpawns(activeCfg.events.atDeath)) {
               this.spawnChildBurst(
                 p.x,
                 p.y,
                 p.z,
-                activeCfg.events.atDeath.spawnParticle,
+                spawnRef,
                 8,
                 undefined,
                 p.depth + 1,
@@ -1743,7 +1858,9 @@ export class ParticleSimulationEngine {
       const remaining = p.lifetime - p.age;
       const fadeOutAlpha =
         curCfg.emission.fadeOut > 0.05 ? Math.min(1, remaining / curCfg.emission.fadeOut) : 1;
-      p.alpha = Math.max(0, Math.min(1, Math.min(fadeInAlpha, fadeOutAlpha)));
+      p.alpha = p.hiddenByCollider
+        ? 0
+        : Math.max(0, Math.min(1, Math.min(fadeInAlpha, fadeOutAlpha)));
 
       alive.push(p);
     }

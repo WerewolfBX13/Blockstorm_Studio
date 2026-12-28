@@ -411,6 +411,16 @@ export interface VfxSpawnTarget {
   importedConfig?: VfxProjectState;
 }
 
+export interface VfxExtraSpawnTarget {
+  id: string;
+  kind: 'vfx' | 'particle';
+  enabled: boolean;
+  presetName: string;
+  sourceType?: 'builtin' | 'imported';
+  importedIdentifier?: string;
+  importedConfig?: VfxProjectState | ParticleProjectState;
+}
+
 export interface VfxEventTrigger {
   playSfx: {
     enabled: boolean;
@@ -426,6 +436,7 @@ export interface VfxEventTrigger {
     importedConfig?: ParticleProjectState;
   };
   spawnVfx?: VfxSpawnTarget;
+  extraSpawns?: VfxExtraSpawnTarget[];
 }
 
 export interface VfxEventsConfig {

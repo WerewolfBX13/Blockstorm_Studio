@@ -18,6 +18,8 @@ import {
   ColliderBox,
   DEFAULT_BLOCK_COLLIDERS,
   DEFAULT_ENTITY_COLLIDERS,
+  isPointInsideBox,
+  isSegmentOccludedByBox,
 } from './particleKinematics';
 import { sampleVariedParticleColor } from '../utils/colorRamp';
 
@@ -69,6 +71,8 @@ export interface SandstormParticle {
   cageRotation: [number, number, number];
   disableAllMotion: boolean;
   disableParticleRotation: boolean;
+  spawnSource: 'emitter' | 'particles';
+  hiddenByCollider?: boolean;
 }
 
 export interface SandstormDebrisParticle {
@@ -449,9 +453,10 @@ export function sampleEmitterPosition(
   return [origin[0] + rx, origin[1] + ry, origin[2] + rz, rnx, rny, rnz, tAxis];
 }
 
-const MAX_EVENT_DEPTH = 5;
-const HARD_PARTICLE_CAP = 1200;
+const MAX_EVENT_DEPTH = 12;
+const HARD_PARTICLE_CAP = 50000;
 const HARD_DEBRIS_CAP = 180;
+const MAX_ACTIVE_CHAINS = 128;
 
 function isImportedSandstormState(raw: unknown): raw is Partial<SandstormProjectState> {
   if (!raw || typeof raw !== 'object') return false;
@@ -751,6 +756,8 @@ export class SandstormSimulationEngine {
       cageRotation: [...(emitter.cageRotation || [0, 0, 0])] as [number, number, number],
       disableAllMotion: isStatic,
       disableParticleRotation: disableRot,
+      spawnSource: events?.advanced?.spawnSource ?? 'emitter',
+      hiddenByCollider: false,
     };
     targetList.push(p);
     return p;
@@ -764,10 +771,17 @@ export class SandstormSimulationEngine {
     cb?: SandstormEventCallbacks
   ) {
     if (!node.enabled) return;
-    const spawnSource = rootState.events.advanced?.spawnSource ?? 'emitter';
+    // Honor THIS stage's own From Emitter / From Particles setting (never override with root)
+    const spawnSource =
+      parent.events?.advanced?.spawnSource ??
+      parent.spawnSource ??
+      rootState.events.advanced?.spawnSource ??
+      'emitter';
     const anchorToRoot = spawnSource === 'emitter';
     const basePos: [number, number, number] = anchorToRoot
-      ? [rootState.origin[0], rootState.origin[1], rootState.origin[2]]
+      ? parent.depth === 0
+        ? [rootState.origin[0], rootState.origin[1], rootState.origin[2]]
+        : [parent.centerX, parent.centerY, parent.centerZ]
       : [parent.x, parent.y, parent.z];
     const triggerPos: [number, number, number] = [
       basePos[0] + node.offsetPos[0],
@@ -811,8 +825,12 @@ export class SandstormSimulationEngine {
     }
 
     const isContinuous = !childEmitter.burstEnabled && childEmitter.emissionRate > 0;
+    const nextDepth = parent.depth + 1;
+    const targetTag = node.importedIdentifier || node.id;
+    const chainKey = anchorToRoot
+      ? `emitter:d${nextDepth}:${kind}:${targetTag}`
+      : `particle:d${nextDepth}:${kind}:${targetTag}:${parent.id}`;
     if (isContinuous) {
-      const chainKey = anchorToRoot ? `emitter:${kind}:${node.id}` : `particle:${kind}:${node.id}:${parent.id}`;
       const duration = Math.max(0.5, childEmitter.lifetime, rootState.emitter.lifetime);
       const existing = this.activeChains.find((c) => c.key === chainKey);
       if (existing) {
@@ -827,10 +845,10 @@ export class SandstormSimulationEngine {
         existing.duration = duration;
         existing.age = 0;
         existing.anchorToRoot = anchorToRoot;
-      } else if (this.activeChains.length < 24) {
+      } else if (this.activeChains.length < MAX_ACTIVE_CHAINS) {
         this.activeChains.push({
           key: chainKey,
-          nodeId: node.id,
+          nodeId: chainKey,
           emitter: childEmitter,
           collision: childCollision,
           fluid: childFluid,
@@ -840,7 +858,7 @@ export class SandstormSimulationEngine {
           offsetPos: [...node.offsetPos] as [number, number, number],
           inheritVel,
           scaleMult: node.scaleMultiplier || 1,
-          depth: parent.depth + 1,
+          depth: nextDepth,
           anchorToRoot,
           age: 0,
           duration,
@@ -854,19 +872,31 @@ export class SandstormSimulationEngine {
           childFluid,
           childCollision,
           childEvents,
-          parent.depth + 1,
+          nextDepth,
           true,
           inheritVel,
           node.scaleMultiplier || 1,
           this.pendingSpawns,
           childMesh,
-          node.id
+          chainKey
         );
       }
       return;
     }
 
-    const count = Math.max(1, Math.min(80, Math.round(node.particleCount || childEmitter.burstCount || 18)));
+    const useImportedBurst =
+      node.sourceType === 'imported' &&
+      childEmitter.burstEnabled &&
+      childEmitter.burstCount > 0 &&
+      (!node.particleCount || node.particleCount <= 20);
+    const count = Math.max(
+      1,
+      Math.round(
+        useImportedBurst
+          ? childEmitter.burstCount
+          : node.particleCount || childEmitter.burstCount || 18
+      )
+    );
     for (let i = 0; i < count; i++) {
       this.spawnFromConfig(
         childEmitter,
@@ -874,13 +904,13 @@ export class SandstormSimulationEngine {
         childFluid,
         childCollision,
         childEvents,
-        parent.depth + 1,
+        nextDepth,
         i === 0,
         inheritVel,
         node.scaleMultiplier || 1,
         this.pendingSpawns,
         childMesh,
-        node.id
+        chainKey
       );
     }
   }
@@ -956,7 +986,7 @@ export class SandstormSimulationEngine {
       (playbackMode === 'loop' || this.elapsed < state.emitter.lifetime)
     ) {
       this.emitAccum += state.emitter.emissionRate * clampedDt;
-      const toSpawn = Math.min(40, Math.floor(this.emitAccum));
+      const toSpawn = Math.floor(this.emitAccum);
       this.emitAccum -= toSpawn;
       for (let i = 0; i < toSpawn && this.particles.length < maxCount; i++) {
         const makeLeader = this.leaderArmed && i === 0;
@@ -991,7 +1021,7 @@ export class SandstormSimulationEngine {
     if (shouldPulse) {
       this.burstsDone += 1;
       this.pulseTimer = 0;
-      const burst = Math.max(1, Math.min(180, Math.round(state.emitter.burstCount)));
+      const burst = Math.max(1, Math.round(state.emitter.burstCount));
       for (let i = 0; i < burst && this.particles.length < maxCount; i++) {
         this.spawnFromConfig(
           state.emitter,
@@ -1019,7 +1049,7 @@ export class SandstormSimulationEngine {
       for (const c of this.activeChains) {
         c.age += clampedDt;
         if (c.age >= c.duration) continue;
-        if (c.anchorToRoot && currentSpawnSource === 'emitter') {
+        if (c.depth === 1 && c.anchorToRoot && currentSpawnSource === 'emitter') {
           c.origin = [
             state.origin[0] + c.offsetPos[0],
             c.collision.snapToGround ? 0.12 : state.origin[1] + c.offsetPos[1],
@@ -1028,7 +1058,7 @@ export class SandstormSimulationEngine {
         }
         const rate = Math.max(1, c.emitter.emissionRate);
         c.emitAccum += rate * clampedDt;
-        const toEmit = Math.min(20, Math.floor(c.emitAccum));
+        const toEmit = Math.floor(c.emitAccum);
         c.emitAccum -= toEmit;
         const chainMax = Math.max(10, Math.min(HARD_PARTICLE_CAP, Math.round(c.emitter.particleAmount || 180)));
         let activeChainCount = 0;
@@ -1246,49 +1276,30 @@ export class SandstormSimulationEngine {
           }
         }
 
-        // Strict Collider Check (honors NONE, blocks only, entities only, both)
+        // Strict Collider Check (honors NONE, blocks only, entities only, both, hollow behind, skip through)
         let collided = false;
+        let hiddenByCollider = false;
         if (collisionActive && (activeBlocks.length > 0 || activeEntities.length > 0)) {
-          for (const box of activeBlocks) {
-            if (
-              p.x >= box.minX - 0.1 &&
-              p.x <= box.maxX + 0.1 &&
-              p.y >= box.minY - 0.1 &&
-              p.y <= box.maxY + 0.1 &&
-              p.z >= box.minZ - 0.1 &&
-              p.z <= box.maxZ + 0.1
-            ) {
-              collided = true;
-              const isFloor = box.maxY <= 0.05;
-              if (isFloor) p.y = Math.max(box.maxY + 0.06, p.y);
-              if (p.collision.hitboxBehavior === 'bounce') {
-                if (isFloor) {
-                  p.vy = Math.abs(p.vy) * p.collision.bounceFactor;
-                  p.vx *= 0.82;
-                  p.vz *= 0.82;
-                } else {
-                  p.vx = -p.vx * p.collision.bounceFactor;
-                  p.vz = -p.vz * p.collision.bounceFactor;
-                  p.vy = Math.abs(p.vy) * p.collision.bounceFactor;
-                }
-              } else if (p.collision.hitboxBehavior === 'stop') {
-                p.vx = 0;
-                p.vy = 0;
-                p.vz = 0;
-                p.pooled = true;
-              } else if (p.collision.hitboxBehavior === 'splat_pool') {
-                p.vy = 0;
-                p.vx *= 0.45;
-                p.vz *= 0.45;
-                p.pooled = true;
-                p.size = Math.min(2.4, p.size * p.collision.poolSpread * 0.65);
+          const behavior = p.collision.hitboxBehavior;
+          if (behavior === 'hollow' || behavior === 'skip') {
+            const checkAll = [...activeBlocks, ...activeEntities];
+            for (const box of checkAll) {
+              if (behavior === 'skip' && isPointInsideBox(p.x, p.y, p.z, box, 0.04)) {
+                hiddenByCollider = true;
+                collided = true;
+                break;
               }
-              break;
+              if (
+                behavior === 'hollow' &&
+                isSegmentOccludedByBox(p.centerX, p.centerY, p.centerZ, p.x, p.y, p.z, box)
+              ) {
+                hiddenByCollider = true;
+                collided = true;
+                break;
+              }
             }
-          }
-
-          if (!collided && activeEntities.length > 0) {
-            for (const box of activeEntities) {
+          } else {
+            for (const box of activeBlocks) {
               if (
                 p.x >= box.minX - 0.1 &&
                 p.x <= box.maxX + 0.1 &&
@@ -1298,36 +1309,88 @@ export class SandstormSimulationEngine {
                 p.z <= box.maxZ + 0.1
               ) {
                 collided = true;
-                if (p.collision.hitboxBehavior === 'bounce') {
-                  p.vz = -p.vz * p.collision.bounceFactor;
-                  p.vx = -p.vx * p.collision.bounceFactor;
-                } else {
-                  p.vx *= 0.2;
-                  p.vy *= 0.2;
-                  p.vz *= 0.2;
-                  if (p.collision.hitboxBehavior === 'stop') p.pooled = true;
+                const isFloor = box.maxY <= 0.05;
+                if (isFloor) p.y = Math.max(box.maxY + 0.06, p.y);
+                if (behavior === 'bounce') {
+                  if (isFloor) {
+                    p.vy = Math.abs(p.vy) * p.collision.bounceFactor;
+                    p.vx *= 0.82;
+                    p.vz *= 0.82;
+                  } else {
+                    p.vx = -p.vx * p.collision.bounceFactor;
+                    p.vz = -p.vz * p.collision.bounceFactor;
+                    p.vy = Math.abs(p.vy) * p.collision.bounceFactor;
+                  }
+                } else if (behavior === 'stop') {
+                  p.vx = 0;
+                  p.vy = 0;
+                  p.vz = 0;
+                  p.pooled = true;
+                } else if (behavior === 'splat_pool') {
+                  p.vy = 0;
+                  p.vx *= 0.45;
+                  p.vz *= 0.45;
+                  p.pooled = true;
+                  p.size = Math.min(2.4, p.size * p.collision.poolSpread * 0.65);
                 }
                 break;
               }
             }
+
+            if (!collided && activeEntities.length > 0) {
+              for (const box of activeEntities) {
+                if (
+                  p.x >= box.minX - 0.1 &&
+                  p.x <= box.maxX + 0.1 &&
+                  p.y >= box.minY - 0.1 &&
+                  p.y <= box.maxY + 0.1 &&
+                  p.z >= box.minZ - 0.1 &&
+                  p.z <= box.maxZ + 0.1
+                ) {
+                  collided = true;
+                  if (behavior === 'bounce') {
+                    p.vz = -p.vz * p.collision.bounceFactor;
+                    p.vx = -p.vx * p.collision.bounceFactor;
+                  } else {
+                    p.vx *= 0.2;
+                    p.vy *= 0.2;
+                    p.vz *= 0.2;
+                    if (behavior === 'stop') p.pooled = true;
+                  }
+                  break;
+                }
+              }
+            }
           }
+        }
+        p.hiddenByCollider = hiddenByCollider;
+        if (hiddenByCollider) {
+          p.alpha = 0;
         }
 
         if (collided) {
           p.bounces += 1;
+          const stageBounceTrigger = Math.max(
+            0,
+            Math.round(p.events?.advanced?.triggerOnBounceCount ?? bounceTriggerCount)
+          );
+          const stageExpire = Boolean(p.events?.advanced?.expireOnContact ?? advExpire);
           const allowBounceEvent =
-            bounceTriggerCount === 0 || p.bounces === bounceTriggerCount;
+            stageBounceTrigger === 0 || p.bounces === stageBounceTrigger;
 
           // 3. At Collision
           if (p.events && allowBounceEvent) {
             for (const node of p.events.atCollision) {
-              if (node.action === 'evolve' && p.evolvedCollisionIds.has(node.id)) continue;
-              if (node.action === 'evolve') p.evolvedCollisionIds.add(node.id);
+              const onceOnly =
+                node.action === 'evolve' ||
+                (node.action === 'spawnParticle' && p.collision.hitboxBehavior !== 'bounce');
+              if (onceOnly && p.evolvedCollisionIds.has(node.id)) continue;
+              if (onceOnly) p.evolvedCollisionIds.add(node.id);
               this.spawnTriggerNode(node, p, state, 'atCollision', cb);
             }
           }
 
-          if (advExpire) {
+          if (stageExpire) {
             killNow = true;
             if (p.events) {
               for (const node of p.events.atDeath) {
@@ -1338,6 +1401,9 @@ export class SandstormSimulationEngine {
         }
       } else if (p.collision.hitboxBehavior === 'splat_pool') {
         p.size = Math.min(2.6, p.size + clampedDt * 0.08 * p.collision.poolSpread);
+      }
+      if (p.hiddenByCollider) {
+        p.alpha = 0;
       }
 
       if (!killNow) {

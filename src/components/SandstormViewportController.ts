@@ -29,7 +29,8 @@ import {
   getSegmentDimensions,
 } from '../engine/sandstormPresets';
 
-const MAX_SANDSTORM_INSTANCES = 1200;
+const INITIAL_SANDSTORM_INSTANCES = 4096;
+const MAX_SANDSTORM_INSTANCES = 50000;
 const MAX_DEBRIS_INSTANCES = 180;
 
 const SPRITE_VERT = /* glsl */ `
@@ -202,20 +203,22 @@ export class SandstormViewportController {
   private readonly fsQuadGeo = new THREE.PlaneGeometry(2, 2);
   private readonly debrisGeo = new THREE.BoxGeometry(1, 1, 1);
 
-  private readonly fieldMesh: THREE.InstancedMesh;
-  private readonly depthMesh: THREE.InstancedMesh;
-  private readonly spriteMesh: THREE.InstancedMesh;
+  private fieldMesh: THREE.InstancedMesh;
+  private depthMesh: THREE.InstancedMesh;
+  private spriteMesh: THREE.InstancedMesh;
   private readonly debrisMesh: THREE.InstancedMesh;
+  private readonly mainSceneRef: THREE.Scene;
+  private particleCapacity = INITIAL_SANDSTORM_INSTANCES;
 
-  private readonly fieldColorAttr: THREE.InstancedBufferAttribute;
-  private readonly fieldAlphaAttr: THREE.InstancedBufferAttribute;
-  private readonly fieldRadiusAttr: THREE.InstancedBufferAttribute;
-  private readonly depthRadiusAttr: THREE.InstancedBufferAttribute;
+  private fieldColorAttr: THREE.InstancedBufferAttribute;
+  private fieldAlphaAttr: THREE.InstancedBufferAttribute;
+  private fieldRadiusAttr: THREE.InstancedBufferAttribute;
+  private depthRadiusAttr: THREE.InstancedBufferAttribute;
 
-  private readonly spriteColorAttr: THREE.InstancedBufferAttribute;
-  private readonly spriteAlphaAttr: THREE.InstancedBufferAttribute;
-  private readonly spriteUvAttr: THREE.InstancedBufferAttribute;
-  private readonly spriteRotAttr: THREE.InstancedBufferAttribute;
+  private spriteColorAttr: THREE.InstancedBufferAttribute;
+  private spriteAlphaAttr: THREE.InstancedBufferAttribute;
+  private spriteUvAttr: THREE.InstancedBufferAttribute;
+  private spriteRotAttr: THREE.InstancedBufferAttribute;
 
   private readonly fieldMat: THREE.ShaderMaterial;
   private readonly depthMat: THREE.ShaderMaterial;
@@ -321,6 +324,7 @@ export class SandstormViewportController {
   private activeMeshMode: 'metaball' | 'sprite' = 'metaball';
 
   constructor(mainScene: THREE.Scene, isSoftwareGl: boolean) {
+    this.mainSceneRef = mainScene;
     this.isSoftwareGl = isSoftwareGl;
     mainScene.add(this.wireframeGroup);
     this.wireframeGroup.visible = false;
@@ -369,24 +373,25 @@ export class SandstormViewportController {
       magFilter: THREE.NearestFilter,
     });
 
+    const initialCap = this.particleCapacity;
     // Instanced metaball buffers
     const fieldGeo = this.quadGeo.clone();
     this.fieldColorAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(MAX_SANDSTORM_INSTANCES * 3),
+      new Float32Array(initialCap * 3),
       3
     );
     this.fieldColorAttr.setUsage(THREE.DynamicDrawUsage);
     fieldGeo.setAttribute('aColor', this.fieldColorAttr);
 
     this.fieldAlphaAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(MAX_SANDSTORM_INSTANCES),
+      new Float32Array(initialCap),
       1
     );
     this.fieldAlphaAttr.setUsage(THREE.DynamicDrawUsage);
     fieldGeo.setAttribute('aAlpha', this.fieldAlphaAttr);
 
     this.fieldRadiusAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(MAX_SANDSTORM_INSTANCES),
+      new Float32Array(initialCap),
       1
     );
     this.fieldRadiusAttr.setUsage(THREE.DynamicDrawUsage);
@@ -394,7 +399,7 @@ export class SandstormViewportController {
 
     const depthGeo = this.quadGeo.clone();
     this.depthRadiusAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(MAX_SANDSTORM_INSTANCES),
+      new Float32Array(initialCap),
       1
     );
     this.depthRadiusAttr.setUsage(THREE.DynamicDrawUsage);
@@ -403,28 +408,28 @@ export class SandstormViewportController {
     // Instanced sprite buffers (for Particle Mesh = Sprite)
     const spriteGeo = this.quadGeo.clone();
     this.spriteColorAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(MAX_SANDSTORM_INSTANCES * 3),
+      new Float32Array(initialCap * 3),
       3
     );
     this.spriteColorAttr.setUsage(THREE.DynamicDrawUsage);
     spriteGeo.setAttribute('aColor', this.spriteColorAttr);
 
     this.spriteAlphaAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(MAX_SANDSTORM_INSTANCES),
+      new Float32Array(initialCap),
       1
     );
     this.spriteAlphaAttr.setUsage(THREE.DynamicDrawUsage);
     spriteGeo.setAttribute('aAlpha', this.spriteAlphaAttr);
 
     this.spriteUvAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(MAX_SANDSTORM_INSTANCES * 4),
+      new Float32Array(initialCap * 4),
       4
     );
     this.spriteUvAttr.setUsage(THREE.DynamicDrawUsage);
     spriteGeo.setAttribute('aUvRect', this.spriteUvAttr);
 
     this.spriteRotAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(MAX_SANDSTORM_INSTANCES),
+      new Float32Array(initialCap),
       1
     );
     this.spriteRotAttr.setUsage(THREE.DynamicDrawUsage);
@@ -442,7 +447,7 @@ export class SandstormViewportController {
       blending: THREE.AdditiveBlending,
     });
 
-    this.spriteMesh = new THREE.InstancedMesh(spriteGeo, this.spriteMat, MAX_SANDSTORM_INSTANCES);
+    this.spriteMesh = new THREE.InstancedMesh(spriteGeo, this.spriteMat, initialCap);
     this.spriteMesh.frustumCulled = false;
     this.spriteMesh.count = 0;
     this.spriteMesh.visible = false;
@@ -480,11 +485,11 @@ export class SandstormViewportController {
       depthWrite: true,
     });
 
-    this.fieldMesh = new THREE.InstancedMesh(fieldGeo, this.fieldMat, MAX_SANDSTORM_INSTANCES);
+    this.fieldMesh = new THREE.InstancedMesh(fieldGeo, this.fieldMat, initialCap);
     this.fieldMesh.frustumCulled = false;
     this.fieldMesh.count = 0;
 
-    this.depthMesh = new THREE.InstancedMesh(depthGeo, this.depthMat, MAX_SANDSTORM_INSTANCES);
+    this.depthMesh = new THREE.InstancedMesh(depthGeo, this.depthMat, initialCap);
     this.depthMesh.frustumCulled = false;
     this.depthMesh.count = 0;
 
@@ -597,6 +602,64 @@ export class SandstormViewportController {
   reset() {
     this.sim.reset();
     this.elapsed = 0;
+  }
+
+  private growParticleBuffers(nextCap: number) {
+    if (nextCap <= this.particleCapacity) return;
+    this.particleCapacity = nextCap;
+
+    // Rebuild metaball field mesh
+    this.metaballScene.remove(this.fieldMesh);
+    this.fieldMesh.geometry.dispose();
+    const fieldGeo = this.quadGeo.clone();
+    this.fieldColorAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap * 3), 3);
+    this.fieldColorAttr.setUsage(THREE.DynamicDrawUsage);
+    fieldGeo.setAttribute('aColor', this.fieldColorAttr);
+    this.fieldAlphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap), 1);
+    this.fieldAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+    fieldGeo.setAttribute('aAlpha', this.fieldAlphaAttr);
+    this.fieldRadiusAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap), 1);
+    this.fieldRadiusAttr.setUsage(THREE.DynamicDrawUsage);
+    fieldGeo.setAttribute('aRadius', this.fieldRadiusAttr);
+    this.fieldMesh = new THREE.InstancedMesh(fieldGeo, this.fieldMat, nextCap);
+    this.fieldMesh.frustumCulled = false;
+    this.fieldMesh.count = 0;
+    this.metaballScene.add(this.fieldMesh);
+
+    // Rebuild metaball depth mesh
+    this.metaballScene.remove(this.depthMesh);
+    this.depthMesh.geometry.dispose();
+    const depthGeo = this.quadGeo.clone();
+    this.depthRadiusAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap), 1);
+    this.depthRadiusAttr.setUsage(THREE.DynamicDrawUsage);
+    depthGeo.setAttribute('aRadius', this.depthRadiusAttr);
+    this.depthMesh = new THREE.InstancedMesh(depthGeo, this.depthMat, nextCap);
+    this.depthMesh.frustumCulled = false;
+    this.depthMesh.count = 0;
+    this.depthMesh.visible = false;
+    this.metaballScene.add(this.depthMesh);
+
+    // Rebuild sprite mesh
+    this.mainSceneRef.remove(this.spriteMesh);
+    this.spriteMesh.geometry.dispose();
+    const spriteGeo = this.quadGeo.clone();
+    this.spriteColorAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap * 3), 3);
+    this.spriteColorAttr.setUsage(THREE.DynamicDrawUsage);
+    spriteGeo.setAttribute('aColor', this.spriteColorAttr);
+    this.spriteAlphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap), 1);
+    this.spriteAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+    spriteGeo.setAttribute('aAlpha', this.spriteAlphaAttr);
+    this.spriteUvAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap * 4), 4);
+    this.spriteUvAttr.setUsage(THREE.DynamicDrawUsage);
+    spriteGeo.setAttribute('aUvRect', this.spriteUvAttr);
+    this.spriteRotAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap), 1);
+    this.spriteRotAttr.setUsage(THREE.DynamicDrawUsage);
+    spriteGeo.setAttribute('aRotation', this.spriteRotAttr);
+    this.spriteMesh = new THREE.InstancedMesh(spriteGeo, this.spriteMat, nextCap);
+    this.spriteMesh.frustumCulled = false;
+    this.spriteMesh.count = 0;
+    this.spriteMesh.visible = this.activeMeshMode === 'sprite';
+    this.mainSceneRef.add(this.spriteMesh);
   }
 
   getCustomMeshTailHandle(): THREE.Mesh | null {
@@ -828,7 +891,14 @@ export class SandstormViewportController {
     this.activeMeshMode = state.particleMesh;
 
     const list = this.sim.particles;
-    const count = Math.min(list.length, MAX_SANDSTORM_INSTANCES);
+    if (list.length > this.particleCapacity && this.particleCapacity < MAX_SANDSTORM_INSTANCES) {
+      let nextCap = this.particleCapacity;
+      while (nextCap < list.length && nextCap < MAX_SANDSTORM_INSTANCES) {
+        nextCap = Math.min(MAX_SANDSTORM_INSTANCES, nextCap * 2);
+      }
+      this.growParticleBuffers(nextCap);
+    }
+    const count = Math.min(list.length, this.particleCapacity);
     const radiusMult = Math.max(0.25, state.fluid.metaballRadius * 1.45);
 
     if (state.particleMesh === 'sprite') {

@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { RotateCcw, Search, Upload, X } from 'lucide-react';
+import { Plus, RotateCcw, Search, Trash2, Upload, X } from 'lucide-react';
 import { FLOW_PRESETS, ParticleProjectState } from '../types/particle';
 import {
   VFX_PRESETS,
@@ -8,6 +8,7 @@ import {
   VfxCategory,
   VfxCollideTarget,
   VfxDebrisStyle,
+  VfxExtraSpawnTarget,
   VfxFadeStyle,
   VfxHitBehavior,
   VfxLeftTab,
@@ -307,14 +308,16 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
   const pendingEventImport = useRef<{
     key: 'atStart' | 'atImpact' | 'atPeak' | 'atEnd';
     kind: 'audio' | 'particle' | 'vfx';
+    extraIndex?: number;
   } | null>(null);
 
   const triggerEventImport = (
     key: 'atStart' | 'atImpact' | 'atPeak' | 'atEnd',
-    kind: 'audio' | 'particle' | 'vfx'
+    kind: 'audio' | 'particle' | 'vfx',
+    extraIndex?: number
   ) => {
     setEventImportError(null);
-    pendingEventImport.current = { key, kind };
+    pendingEventImport.current = { key, kind, extraIndex };
     if (eventFileInputRef.current) {
       eventFileInputRef.current.accept =
         kind === 'audio'
@@ -368,44 +371,90 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
               library: vfxLibrary,
             });
             onRegisterLibraryVfx?.(parsedVfx);
-            onChangeState((p) => ({
-              ...p,
-              events: {
-                ...p.events,
-                [target.key]: {
-                  ...p.events[target.key],
-                  spawnVfx: {
-                    enabled: true,
-                    presetName: parsedVfx.preset,
-                    sourceType: 'imported',
-                    importedIdentifier: parsedVfx.identifier,
-                    importedConfig: parsedVfx,
+            onChangeState((p) => {
+              const ev = p.events[target.key];
+              if (typeof target.extraIndex === 'number') {
+                const extras = Array.isArray(ev.extraSpawns) ? [...ev.extraSpawns] : [];
+                const prevId = extras[target.extraIndex]?.id || `vfx-extra-${Date.now()}`;
+                extras[target.extraIndex] = {
+                  id: prevId,
+                  kind: 'vfx',
+                  enabled: true,
+                  presetName: parsedVfx.preset,
+                  sourceType: 'imported',
+                  importedIdentifier: parsedVfx.identifier,
+                  importedConfig: parsedVfx,
+                };
+                return {
+                  ...p,
+                  events: {
+                    ...p.events,
+                    [target.key]: { ...ev, extraSpawns: extras },
+                  },
+                };
+              }
+              return {
+                ...p,
+                events: {
+                  ...p.events,
+                  [target.key]: {
+                    ...ev,
+                    spawnVfx: {
+                      enabled: true,
+                      presetName: parsedVfx.preset,
+                      sourceType: 'imported',
+                      importedIdentifier: parsedVfx.identifier,
+                      importedConfig: parsedVfx,
+                    },
                   },
                 },
-              },
-            }));
+              };
+            });
           } else {
             const parsed = parseSnowstormJson(resultText, {
               fallbackFilename: file.name,
               library: particleLibrary,
             });
             onRegisterLibraryParticle?.(parsed);
-            onChangeState((p) => ({
-              ...p,
-              events: {
-                ...p.events,
-                [target.key]: {
-                  ...p.events[target.key],
-                  spawnParticle: {
-                    enabled: true,
-                    presetName: parsed.flowPreset,
-                    sourceType: 'imported',
-                    importedIdentifier: parsed.identifier,
-                    importedConfig: parsed,
+            onChangeState((p) => {
+              const ev = p.events[target.key];
+              if (typeof target.extraIndex === 'number') {
+                const extras = Array.isArray(ev.extraSpawns) ? [...ev.extraSpawns] : [];
+                const prevId = extras[target.extraIndex]?.id || `vfx-extra-${Date.now()}`;
+                extras[target.extraIndex] = {
+                  id: prevId,
+                  kind: 'particle',
+                  enabled: true,
+                  presetName: parsed.flowPreset,
+                  sourceType: 'imported',
+                  importedIdentifier: parsed.identifier,
+                  importedConfig: parsed,
+                };
+                return {
+                  ...p,
+                  events: {
+                    ...p.events,
+                    [target.key]: { ...ev, extraSpawns: extras },
+                  },
+                };
+              }
+              return {
+                ...p,
+                events: {
+                  ...p.events,
+                  [target.key]: {
+                    ...ev,
+                    spawnParticle: {
+                      enabled: true,
+                      presetName: parsed.flowPreset,
+                      sourceType: 'imported',
+                      importedIdentifier: parsed.identifier,
+                      importedConfig: parsed,
+                    },
                   },
                 },
-              },
-            }));
+              };
+            });
           }
         } catch (err) {
           setEventImportError(
@@ -420,6 +469,62 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
     } else {
       reader.readAsText(file);
     }
+  };
+
+  const addExtraSpawn = (key: 'atStart' | 'atImpact' | 'atPeak' | 'atEnd') => {
+    onChangeState((p) => {
+      const ev = p.events[key];
+      const extras = Array.isArray(ev.extraSpawns) ? [...ev.extraSpawns] : [];
+      extras.push({
+        id: `vfx-extra-${Date.now()}-${extras.length}`,
+        kind: 'vfx',
+        enabled: true,
+        presetName: 'Water Splash',
+        sourceType: 'builtin',
+      });
+      return {
+        ...p,
+        events: {
+          ...p.events,
+          [key]: { ...ev, extraSpawns: extras },
+        },
+      };
+    });
+  };
+
+  const updateExtraSpawn = (
+    key: 'atStart' | 'atImpact' | 'atPeak' | 'atEnd',
+    idx: number,
+    patch: Partial<VfxExtraSpawnTarget>
+  ) => {
+    onChangeState((p) => {
+      const ev = p.events[key];
+      const extras = Array.isArray(ev.extraSpawns) ? [...ev.extraSpawns] : [];
+      if (!extras[idx]) return p;
+      extras[idx] = { ...extras[idx], ...patch };
+      return {
+        ...p,
+        events: {
+          ...p.events,
+          [key]: { ...ev, extraSpawns: extras },
+        },
+      };
+    });
+  };
+
+  const removeExtraSpawn = (key: 'atStart' | 'atImpact' | 'atPeak' | 'atEnd', idx: number) => {
+    onChangeState((p) => {
+      const ev = p.events[key];
+      const extras = Array.isArray(ev.extraSpawns) ? [...ev.extraSpawns] : [];
+      extras.splice(idx, 1);
+      return {
+        ...p,
+        events: {
+          ...p.events,
+          [key]: { ...ev, extraSpawns: extras },
+        },
+      };
+    });
   };
 
   const filtered = useMemo(() => {
@@ -2068,6 +2173,193 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
                         )}
                       </div>
                     )}
+                  </div>
+
+                  {/* Spawn Another (extra VFX or Particle spawns) */}
+                  <div className="space-y-1.5 pt-1 border-t border-white/5">
+                    {(evt.extraSpawns || []).map((extra, idx) => (
+                      <div key={extra.id || `${key}-extra-${idx}`} className="space-y-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={extra.enabled}
+                              onChange={(e) =>
+                                updateExtraSpawn(key, idx, { enabled: e.target.checked })
+                              }
+                              className="accent-violet-400"
+                            />
+                            <span className="truncate">
+                              Extra {extra.kind === 'particle' ? 'Particle' : 'VFX'} #{idx + 1}
+                            </span>
+                          </label>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`${title} toggle extra spawn ${idx + 1} kind`}
+                              onClick={() =>
+                                updateExtraSpawn(key, idx, {
+                                  kind: extra.kind === 'particle' ? 'vfx' : 'particle',
+                                  presetName:
+                                    extra.kind === 'particle' ? 'Water Splash' : 'Sparkle Burst',
+                                  sourceType: 'builtin',
+                                  importedIdentifier: undefined,
+                                  importedConfig: undefined,
+                                })
+                              }
+                              className="px-1.5 py-0.5 text-[9.5px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-slate-300 cursor-pointer"
+                            >
+                              {extra.kind === 'particle' ? 'Particle' : 'VFX'}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`${title} import extra spawn ${idx + 1}`}
+                              onClick={() =>
+                                triggerEventImport(
+                                  key,
+                                  extra.kind === 'particle' ? 'particle' : 'vfx',
+                                  idx
+                                )
+                              }
+                              className="flex items-center gap-1 px-1.5 py-0.5 text-[10px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-cyan-300 cursor-pointer"
+                            >
+                              <Upload className="w-2.5 h-2.5" aria-hidden="true" />
+                              <span>Import</span>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${title} extra spawn ${idx + 1}`}
+                              onClick={() => removeExtraSpawn(key, idx)}
+                              className="p-1 text-slate-400 hover:text-rose-300 bg-[#1b2029] hover:bg-rose-500/10 border border-white/10 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-2.5 h-2.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                        {extra.enabled && (
+                          <div className="flex items-center justify-between pl-5 gap-2">
+                            {extra.sourceType === 'imported' ? (
+                              <>
+                                <span
+                                  className="text-[11px] font-mono text-cyan-300 truncate"
+                                  title={extra.importedIdentifier || extra.presetName}
+                                >
+                                  JSON: {extra.importedIdentifier || extra.presetName}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateExtraSpawn(key, idx, {
+                                      presetName:
+                                        extra.kind === 'particle' ? 'Sparkle Burst' : 'Water Splash',
+                                      sourceType: 'builtin',
+                                      importedIdentifier: undefined,
+                                      importedConfig: undefined,
+                                    })
+                                  }
+                                  className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
+                                >
+                                  Use Preset
+                                </button>
+                              </>
+                            ) : (
+                              <select
+                                aria-label={`${title} extra spawn ${idx + 1} preset`}
+                                value={extra.importedIdentifier || extra.presetName}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (extra.kind === 'particle') {
+                                    const libCfg = particleLibrary[val];
+                                    updateExtraSpawn(
+                                      key,
+                                      idx,
+                                      libCfg
+                                        ? {
+                                            presetName: libCfg.flowPreset,
+                                            sourceType: 'imported',
+                                            importedIdentifier: libCfg.identifier,
+                                            importedConfig: libCfg,
+                                          }
+                                        : {
+                                            presetName: val,
+                                            sourceType: 'builtin',
+                                          }
+                                    );
+                                  } else {
+                                    const libVfx = vfxLibrary[val];
+                                    updateExtraSpawn(
+                                      key,
+                                      idx,
+                                      libVfx
+                                        ? {
+                                            presetName: libVfx.preset,
+                                            sourceType: 'imported',
+                                            importedIdentifier: libVfx.identifier,
+                                            importedConfig: libVfx,
+                                          }
+                                        : {
+                                            presetName: val,
+                                            sourceType: 'builtin',
+                                          }
+                                    );
+                                  }
+                                }}
+                                className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
+                              >
+                                {extra.kind === 'particle' ? (
+                                  <>
+                                    {importedParticleIds.length > 0 && (
+                                      <optgroup label="Imported / Saved Particles">
+                                        {importedParticleIds.map((id) => (
+                                          <option key={id} value={id}>
+                                            {id}
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                    <optgroup label="Vanilla / Blockstorm Presets">
+                                      {FLOW_PRESETS.filter((p) => p !== 'Custom').map((p) => (
+                                        <option key={p} value={p}>
+                                          {p}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  </>
+                                ) : (
+                                  <>
+                                    {importedVfxIds.length > 0 && (
+                                      <optgroup label="Imported / Saved Blockstorm Particles">
+                                        {importedVfxIds.map((id) => (
+                                          <option key={id} value={id}>
+                                            {id}
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                    <optgroup label="Blockstorm VFX Presets">
+                                      {VFX_PRESETS.map((vp) => (
+                                        <option key={vp} value={vp}>
+                                          {vp}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  </>
+                                )}
+                              </select>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      id={`vfx-spawn-another-${key}`}
+                      onClick={() => addExtraSpawn(key)}
+                      className="w-full flex items-center justify-center gap-1.5 py-1 text-[11px] font-medium bg-[#181c23] hover:bg-[#222833] border border-dashed border-violet-500/40 rounded text-violet-300 cursor-pointer transition-colors"
+                    >
+                      <Plus className="w-3 h-3" aria-hidden="true" />
+                      <span>Spawn Another</span>
+                    </button>
                   </div>
 
                   {key === 'atPeak' && (

@@ -1017,3 +1017,105 @@ test('Chained Vanilla continuous orbiting beam streams smoothly and preserves or
   assert.ok(movedOrbit, 'Chained orbiting Vanilla Beam must advance its orbit origin across frames');
 });
 
+test('Vanilla Spawn Another extraSpawns fire alongside primary spawnParticle', () => {
+  const engine = new ParticleSimulationEngine();
+  engine.reset(12);
+  let state = createInitialProjectState();
+  state.emission = { ...state.emission, burst: true, burstCount: 1, particleLifetime: 0.4 };
+  state.events.atDeath.spawnParticle = {
+    enabled: true,
+    name: 'Sparkle Burst',
+    presetRef: 'Sparkle Burst',
+    sourceType: 'builtin',
+  };
+  state.events.atDeath.extraSpawns = [
+    {
+      enabled: true,
+      name: 'Smoke',
+      presetRef: 'Smoke',
+      sourceType: 'builtin',
+    },
+    {
+      enabled: false,
+      name: 'Explosion',
+      presetRef: 'Explosion',
+      sourceType: 'builtin',
+    },
+  ];
+  const spawnedIds = new Set<string>();
+  const p = engine.spawnOne(state)!;
+  p.lifetime = 0.2;
+  for (let i = 0; i < 8; i++) {
+    engine.step(0.05, state, {
+      onSpawn: (_x, _y, _z, cfg) => {
+        if (cfg) spawnedIds.add(cfg.flowPreset);
+      },
+    }, undefined, undefined, { emitRoot: false });
+  }
+  assert.ok(spawnedIds.has('Sparkle Burst'), 'Primary spawnParticle should fire atDeath');
+  assert.ok(spawnedIds.has('Smoke'), 'Enabled extraSpawn should fire atDeath');
+  assert.ok(!spawnedIds.has('Explosion'), 'Disabled extraSpawn must not fire');
+});
+
+test('Vanilla Hollow Behind and Skip Through mask particle alpha without stopping motion', () => {
+  let state = createInitialProjectState();
+  state = updatePhysicsRule(state, 'skipThrough', true);
+  assert.equal(state.physics.particlesCollide, true);
+  assert.equal(state.physics.ghostParticles, false);
+  assert.equal(state.physics.boundingBox, false);
+
+  state.blockEnvironment = 'obstacles';
+  state.mobEntity = 'steve';
+  state.showEntityCollider = true;
+  state.location = { ...state.location, x: 0, y: 1.0, z: 0, orbitAroundOrigin: false };
+  state.speed = { ...state.speed, initialSpeed: 0, gravity: 0, drag: 0, jitter: 0 };
+  state.emission = { ...state.emission, fadeIn: 0, fadeOut: 0, particleLifetime: 4 };
+  state.flowPreset = 'Custom';
+
+  // Skip Through: Steve entity hitbox is z in [1.75, 2.65]
+  const skipEngine = new ParticleSimulationEngine();
+  skipEngine.reset(1);
+  const sp = skipEngine.spawnOne(state)!;
+  sp.x = 0;
+  sp.y = 1.0;
+  sp.z = 1.0;
+  sp.originX = 0;
+  sp.originY = 1.0;
+  sp.originZ = 0;
+  sp.vx = 0;
+  sp.vy = 0;
+  sp.vz = 5;
+  let sawHidden = false;
+  let sawVisiblePast = false;
+  for (let i = 0; i < 16; i++) {
+    skipEngine.step(0.05, state, undefined, undefined, undefined, { emitRoot: false });
+    if (sp.z > 1.85 && sp.z < 2.55 && sp.alpha === 0) sawHidden = true;
+    if (sp.z > 2.8 && sp.alpha > 0.5) sawVisiblePast = true;
+  }
+  assert.ok(sawHidden, 'Skip Through must hide particle inside collider');
+  assert.ok(sawVisiblePast, 'Skip Through must reveal particle once past collider');
+
+  // Hollow Behind
+  state = updatePhysicsRule(state, 'skipThrough', false);
+  state = updatePhysicsRule(state, 'hollowBehind', true);
+  const hollowEngine = new ParticleSimulationEngine();
+  hollowEngine.reset(1);
+  const hp = hollowEngine.spawnOne(state)!;
+  hp.x = 0;
+  hp.y = 1.0;
+  hp.z = 1.0;
+  hp.originX = 0;
+  hp.originY = 1.0;
+  hp.originZ = 0;
+  hp.vx = 0;
+  hp.vy = 0;
+  hp.vz = 5;
+  let sawShadow = false;
+  for (let i = 0; i < 16; i++) {
+    hollowEngine.step(0.05, state, undefined, undefined, undefined, { emitRoot: false });
+    if (hp.z > 2.8 && hp.alpha === 0) sawShadow = true;
+  }
+  assert.ok(sawShadow, 'Hollow Behind must hide particle in shadow behind collider');
+});
+
+
