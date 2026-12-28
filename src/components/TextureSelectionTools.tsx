@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Grid, Image as ImageIcon, Layers } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Grid, Image as ImageIcon, Layers, X } from 'lucide-react';
 import { TextureSettings } from '../types/particle';
 import {
   BUILTIN_FLIPBOOK_TEXTURES,
@@ -9,6 +9,15 @@ import {
   renderBuiltinSpriteSheetCanvas,
 } from '../utils/proceduralTextures';
 import { clamp } from '../engine/stateRules';
+import { parseFlipbookDimensions } from '../utils/flipbookParser';
+import { saveImportedTextureToDevice } from '../utils/fileSave';
+import {
+  SavedCustomTextureEntry,
+  loadCustomTextures,
+  removeCustomTexture,
+  subscribeCustomTextures,
+  upsertCustomTexture,
+} from '../utils/customTextureLibrary';
 import { NumericInputWithSteppers } from './NumericInputWithSteppers';
 
 export const SINGLE_TEXTURES_PER_PAGE = 15;
@@ -32,6 +41,16 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
   const spritesheetInputRef = useRef<HTMLInputElement | null>(null);
   const [singlePage, setSinglePage] = useState(0);
   const [flipbookPage, setFlipbookPage] = useState(0);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [savedTextures, setSavedTextures] = useState<SavedCustomTextureEntry[]>(() =>
+    loadCustomTextures()
+  );
+
+  useEffect(() => {
+    return subscribeCustomTextures(() => {
+      setSavedTextures(loadCustomTextures());
+    });
+  }, []);
 
   const isAmber = accentColor === 'amber';
   const activeTabClass = isAmber
@@ -46,23 +65,76 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
     ? 'bg-[#121418] border-amber-400/50 text-amber-200 hover:bg-amber-500/20'
     : 'bg-[#121418] border-sky-400/50 text-sky-200 hover:bg-sky-500/20';
 
-  const singleTotalPages = Math.max(1, Math.ceil(BUILTIN_TEXTURES.length / SINGLE_TEXTURES_PER_PAGE));
+  const savedSingles = useMemo(
+    () => savedTextures.filter((t) => t.mode === 'single'),
+    [savedTextures]
+  );
+  const savedFlipbooks = useMemo(
+    () => savedTextures.filter((t) => t.mode === 'flipbook'),
+    [savedTextures]
+  );
+  const savedSheets = useMemo(
+    () => savedTextures.filter((t) => t.mode === 'spritesheet'),
+    [savedTextures]
+  );
+
+  const allSingleItems = useMemo(() => {
+    const customItems = savedSingles.map((t) => ({
+      kind: 'custom' as const,
+      id: t.id,
+      label: t.label,
+      name: t.name,
+      dataUrl: t.dataUrl,
+    }));
+    const builtinItems = BUILTIN_TEXTURES.map((t) => ({
+      kind: 'builtin' as const,
+      id: t.id,
+      label: t.label,
+    }));
+    return [...customItems, ...builtinItems];
+  }, [savedSingles]);
+
+  const singleTotalPages = Math.max(1, Math.ceil(allSingleItems.length / SINGLE_TEXTURES_PER_PAGE));
   const safeSinglePage = Math.min(singlePage, singleTotalPages - 1);
   const visibleSingles = useMemo(() => {
     const start = safeSinglePage * SINGLE_TEXTURES_PER_PAGE;
-    return BUILTIN_TEXTURES.slice(start, start + SINGLE_TEXTURES_PER_PAGE);
-  }, [safeSinglePage]);
+    return allSingleItems.slice(start, start + SINGLE_TEXTURES_PER_PAGE);
+  }, [allSingleItems, safeSinglePage]);
   const singleFillerCount = Math.max(0, SINGLE_TEXTURES_PER_PAGE - visibleSingles.length);
+
+  const allFlipbookItems = useMemo(() => {
+    const customItems = savedFlipbooks.map((t) => ({
+      kind: 'custom' as const,
+      id: t.id,
+      label: t.label,
+      name: t.name,
+      dataUrl: t.dataUrl,
+      columns: t.columns,
+      rows: t.rows,
+      frames: t.columns * t.rows,
+      defaultFps: t.fps,
+    }));
+    const builtinItems = BUILTIN_FLIPBOOK_TEXTURES.map((t) => ({
+      kind: 'builtin' as const,
+      id: t.id,
+      label: t.label,
+      columns: t.columns,
+      rows: t.rows,
+      frames: t.frames,
+      defaultFps: t.defaultFps,
+    }));
+    return [...customItems, ...builtinItems];
+  }, [savedFlipbooks]);
 
   const flipbookTotalPages = Math.max(
     1,
-    Math.ceil(BUILTIN_FLIPBOOK_TEXTURES.length / FLIPBOOK_TEXTURES_PER_PAGE)
+    Math.ceil(allFlipbookItems.length / FLIPBOOK_TEXTURES_PER_PAGE)
   );
   const safeFlipbookPage = Math.min(flipbookPage, flipbookTotalPages - 1);
   const visibleFlipbooks = useMemo(() => {
     const start = safeFlipbookPage * FLIPBOOK_TEXTURES_PER_PAGE;
-    return BUILTIN_FLIPBOOK_TEXTURES.slice(start, start + FLIPBOOK_TEXTURES_PER_PAGE);
-  }, [safeFlipbookPage]);
+    return allFlipbookItems.slice(start, start + FLIPBOOK_TEXTURES_PER_PAGE);
+  }, [allFlipbookItems, safeFlipbookPage]);
   const flipbookFillerCount = Math.max(0, FLIPBOOK_TEXTURES_PER_PAGE - visibleFlipbooks.length);
 
   const previewUrl = useMemo(() => {
@@ -99,39 +171,90 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : null;
       if (!dataUrl) return;
-      onChangeTexture((prev) => {
-        if (kind === 'single') {
+
+      const applyLoadedTexture = (detected?: { columns: number; rows: number }) => {
+        const nextCols =
+          kind === 'flipbook'
+            ? detected?.columns ?? texture.flipbook.columns
+            : kind === 'spritesheet'
+              ? texture.spritesheet.columns
+              : 1;
+        const nextRows =
+          kind === 'flipbook'
+            ? detected?.rows ?? texture.flipbook.rows
+            : kind === 'spritesheet'
+              ? texture.spritesheet.rows
+              : 1;
+
+        setSavedTextures(
+          upsertCustomTexture({
+            mode: kind,
+            name: file.name,
+            dataUrl,
+            columns: nextCols,
+            rows: nextRows,
+            fps: kind === 'flipbook' ? texture.flipbook.fps : 10,
+          })
+        );
+        if (kind === 'single') setSinglePage(0);
+        if (kind === 'flipbook') setFlipbookPage(0);
+
+        onChangeTexture((prev) => {
+          if (kind === 'single') {
+            return {
+              ...prev,
+              mode: 'single',
+              textureName: file.name,
+              customDataUrl: dataUrl,
+            };
+          }
+          if (kind === 'flipbook') {
+            return {
+              ...prev,
+              mode: 'flipbook',
+              flipbook: {
+                ...prev.flipbook,
+                presetId: undefined,
+                name: file.name,
+                dataUrl,
+                ...(detected ? { columns: detected.columns, rows: detected.rows } : {}),
+              },
+            };
+          }
           return {
             ...prev,
-            mode: 'single',
-            textureName: file.name,
-            customDataUrl: dataUrl,
-          };
-        }
-        if (kind === 'flipbook') {
-          return {
-            ...prev,
-            mode: 'flipbook',
-            flipbook: {
-              ...prev.flipbook,
-              presetId: undefined,
+            mode: 'spritesheet',
+            spritesheet: {
+              ...prev.spritesheet,
               name: file.name,
               dataUrl,
             },
           };
-        }
-        return {
-          ...prev,
-          mode: 'spritesheet',
-          spritesheet: {
-            ...prev.spritesheet,
-            name: file.name,
-            dataUrl,
-          },
+        });
+      };
+
+      if (kind === 'flipbook') {
+        const img = new Image();
+        img.onload = () => {
+          const layout = parseFlipbookDimensions(img.naturalWidth, img.naturalHeight);
+          applyLoadedTexture(layout ? { columns: layout.columns, rows: layout.rows } : undefined);
         };
+        img.onerror = () => applyLoadedTexture();
+        img.src = dataUrl;
+      } else {
+        applyLoadedTexture();
+      }
+
+      void saveImportedTextureToDevice(file.name, dataUrl).then((res) => {
+        if (res.target === 'pc_assets' || res.target === 'mobile_app_data') {
+          setSavedNotice(`Saved to ${res.savedPath}`);
+        } else {
+          setSavedNotice('Saved to Particle Textures inventory');
+        }
       });
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const singleShowingPrev = safeSinglePage >= singleTotalPages - 1 && singleTotalPages > 1;
@@ -310,6 +433,12 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
           </span>
           <span className="text-[10px] text-slate-400 shrink-0">Atlas</span>
         </button>
+
+        {savedNotice && (
+          <div className="text-[10px] font-mono text-emerald-300 truncate px-1">
+            {savedNotice}
+          </div>
+        )}
       </div>
 
       {/* Built-in Texture Presets & Mode Switch */}
@@ -340,6 +469,48 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
         {texture.mode === 'single' && (
           <div className="grid grid-cols-4 gap-1.5" data-testid={`${idPrefix}-single-grid`}>
             {visibleSingles.map((tex) => {
+              if (tex.kind === 'custom') {
+                const selected =
+                  texture.customDataUrl === tex.dataUrl && texture.textureName === tex.name;
+                return (
+                  <div key={tex.id} className="relative group">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeTexture((p) => ({
+                          ...p,
+                          mode: 'single',
+                          textureName: tex.name,
+                          customDataUrl: tex.dataUrl,
+                        }))
+                      }
+                      title={`${tex.name} (Saved)`}
+                      className={`w-full p-1.5 rounded border flex flex-col items-center gap-1 cursor-pointer transition-colors ${
+                        selected
+                          ? selectedCardClass
+                          : 'bg-[#121418] border-emerald-500/30 hover:border-emerald-400/70'
+                      }`}
+                    >
+                      <img
+                        src={tex.dataUrl}
+                        alt={tex.label}
+                        className="w-7 h-7 object-contain pixelated"
+                      />
+                      <span className="text-[9px] text-emerald-200 truncate w-full text-center">
+                        {tex.label}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove saved texture ${tex.label}`}
+                      onClick={() => setSavedTextures(removeCustomTexture(tex.id))}
+                      className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#1a1e26] border border-white/20 text-slate-300 hover:text-rose-300 hover:border-rose-400 hidden group-hover:flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-2.5 h-2.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              }
               const selected = !texture.customDataUrl && texture.presetId === tex.id;
               return (
                 <button
@@ -418,6 +589,65 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
           <div className="space-y-2.5">
             <div className="grid grid-cols-3 gap-1.5" data-testid={`${idPrefix}-flipbook-grid`}>
               {visibleFlipbooks.map((tex) => {
+                if (tex.kind === 'custom') {
+                  const selected =
+                    texture.flipbook.dataUrl === tex.dataUrl &&
+                    texture.flipbook.name === tex.name;
+                  return (
+                    <div key={tex.id} className="relative group">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeTexture((p) => ({
+                            ...p,
+                            mode: 'flipbook',
+                            flipbook: {
+                              ...p.flipbook,
+                              presetId: undefined,
+                              name: tex.name,
+                              dataUrl: tex.dataUrl,
+                              columns: tex.columns,
+                              rows: tex.rows,
+                              fps: tex.defaultFps,
+                            },
+                          }))
+                        }
+                        title={`${tex.name} (${tex.frames} frames, Saved)`}
+                        className={`relative w-full p-1.5 rounded border flex flex-col items-center gap-1 cursor-pointer transition-colors ${
+                          selected
+                            ? selectedCardClass
+                            : 'bg-[#121418] border-emerald-500/30 hover:border-emerald-400/70'
+                        }`}
+                      >
+                        <span className="absolute top-1 right-1 text-[8px] font-mono text-emerald-300">
+                          {tex.frames}f
+                        </span>
+                        <div className="w-7 h-7 overflow-hidden shrink-0">
+                          <img
+                            src={tex.dataUrl}
+                            alt={tex.label}
+                            className="max-w-none pixelated block"
+                            style={{
+                              width: `${tex.columns * 100}%`,
+                              height: `${tex.rows * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="text-[9px] text-emerald-200 truncate w-full text-center">
+                          {tex.label}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove saved flipbook ${tex.label}`}
+                        onClick={() => setSavedTextures(removeCustomTexture(tex.id))}
+                        className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#1a1e26] border border-white/20 text-slate-300 hover:text-rose-300 hover:border-rose-400 hidden group-hover:flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-2.5 h-2.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                }
                 const selected = !texture.flipbook.dataUrl && texture.flipbook.presetId === tex.id;
                 const shortLabel = tex.label
                   .replace('Glowing Light ', 'Glow ')
@@ -513,7 +743,7 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
                     ariaLabel="Flipbook columns"
                     value={texture.flipbook.columns}
                     min={1}
-                    max={16}
+                    max={64}
                     step={1}
                     integer
                     accent={isAmber ? 'amber' : 'sky'}
@@ -522,7 +752,7 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
                         ...p,
                         flipbook: {
                           ...p.flipbook,
-                          columns: Math.round(clamp(v, 1, 16)),
+                          columns: Math.round(clamp(v, 1, 64)),
                         },
                       }))
                     }
@@ -537,7 +767,7 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
                     ariaLabel="Flipbook rows"
                     value={texture.flipbook.rows}
                     min={1}
-                    max={16}
+                    max={64}
                     step={1}
                     integer
                     accent={isAmber ? 'amber' : 'sky'}
@@ -546,7 +776,7 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
                         ...p,
                         flipbook: {
                           ...p.flipbook,
-                          rows: Math.round(clamp(v, 1, 16)),
+                          rows: Math.round(clamp(v, 1, 64)),
                         },
                       }))
                     }
@@ -626,7 +856,60 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
 
         {/* Spritesheet */}
         {texture.mode === 'spritesheet' && (
-          <div className="bg-[#121418] border border-white/10 rounded p-2.5 space-y-2">
+          <div className="space-y-2.5">
+            {savedSheets.length > 0 && (
+              <div className="grid grid-cols-3 gap-1.5" data-testid={`${idPrefix}-spritesheet-grid`}>
+                {savedSheets.map((tex) => {
+                  const selected =
+                    texture.spritesheet.dataUrl === tex.dataUrl &&
+                    texture.spritesheet.name === tex.name;
+                  return (
+                    <div key={tex.id} className="relative group">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeTexture((p) => ({
+                            ...p,
+                            mode: 'spritesheet',
+                            spritesheet: {
+                              ...p.spritesheet,
+                              name: tex.name,
+                              dataUrl: tex.dataUrl,
+                              columns: tex.columns,
+                              rows: tex.rows,
+                            },
+                          }))
+                        }
+                        title={`${tex.name} (Saved)`}
+                        className={`w-full p-1.5 rounded border flex flex-col items-center gap-1 cursor-pointer transition-colors ${
+                          selected
+                            ? selectedCardClass
+                            : 'bg-[#121418] border-emerald-500/30 hover:border-emerald-400/70'
+                        }`}
+                      >
+                        <img
+                          src={tex.dataUrl}
+                          alt={tex.label}
+                          className="w-7 h-7 object-contain pixelated"
+                        />
+                        <span className="text-[9px] text-emerald-200 truncate w-full text-center">
+                          {tex.label}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove saved spritesheet ${tex.label}`}
+                        onClick={() => setSavedTextures(removeCustomTexture(tex.id))}
+                        className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#1a1e26] border border-white/20 text-slate-300 hover:text-rose-300 hover:border-rose-400 hidden group-hover:flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-2.5 h-2.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <div className="bg-[#121418] border border-white/10 rounded p-2.5 space-y-2">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor={`${idPrefix}-spritesheet-cols`} className="text-[11px] text-slate-300">
@@ -747,6 +1030,7 @@ export const TextureSelectionTools: React.FC<TextureSelectionToolsProps> = ({
                 </button>
               </div>
             </div>
+          </div>
           </div>
         )}
       </div>

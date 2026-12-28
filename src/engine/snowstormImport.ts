@@ -173,8 +173,7 @@ export function normalizeProjectState(raw: Partial<ParticleProjectState>): Parti
 
 /**
  * Parses a Snowstorm 1.10.0 `.particle.json` string or object into a full ParticleProjectState.
- * Uses real JSON parameters directly rather than forcing built-in preset defaults, while cleanly
- * restoring `x-blockstorm-meta` snapshots (including custom textures, SFX, and stacked event chains).
+ * Uses real JSON parameters directly rather than forcing built-in preset defaults
  */
 export function parseSnowstormJson(
   input: string | Record<string, unknown>,
@@ -377,8 +376,8 @@ export function parseSnowstormJson(
     const th = Math.max(1, parseNumericExpr(uv.texture_height, builtinFlipbook ? 16 * builtinFlipbook.rows : 128));
     const sw = Math.max(1, parseNumericExpr(Array.isArray(fb.size_UV) ? fb.size_UV[0] : 16, 16));
     const sh = Math.max(1, parseNumericExpr(Array.isArray(fb.size_UV) ? fb.size_UV[1] : 16, 16));
-    const parsedCols = clamp(Math.round(tw / sw), 1, 16);
-    const parsedRows = clamp(Math.round(th / sh), 1, 16);
+    const parsedCols = clamp(Math.round(tw / sw), 1, 64);
+    const parsedRows = clamp(Math.round(th / sh), 1, 64);
     importedFlipbook = {
       presetId: builtinFlipbook ? builtinFlipbook.id : undefined,
       name: builtinFlipbook

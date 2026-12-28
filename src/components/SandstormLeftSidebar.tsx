@@ -26,10 +26,11 @@ import {
   SandstormTriggerNode,
 } from '../types/sandstorm';
 import {
-  CUSTOM_MESH_AUTO_SEGMENT_LEN,
+  CUSTOM_MESH_DEFAULT_SEGMENT_LEN,
   DEFAULT_SANDSTORM_ADVANCED_EVENTS,
   clampSandstormNumber,
   createDefaultCustomMesh,
+  deleteCustomMeshSegment,
   getCustomMeshDirectionVector,
   getSegmentDimensions,
 } from '../engine/sandstormPresets';
@@ -839,12 +840,12 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                           Custom Mesh (Free 3D)
                         </span>
                         <span className="text-[10px] font-mono text-slate-400 tabular-nums">
-                          {cm.segments.length} segs · 0.5m step
+                          {cm.segments.length} segs
                         </span>
                       </div>
                       <p className="text-[10px] text-slate-400 leading-snug">
                         <span className="text-sky-400 font-semibold">Blue</span> root ·{' '}
-                        <span className="text-rose-400 font-semibold">Red</span> pinned joints (drag any in 3D). Pull past 0.5m to auto-segment.
+                        <span className="text-rose-400 font-semibold">Red</span> joints (drag any sphere in 3D).
                       </p>
 
                       <div className="bg-[#171a20] border border-white/10 rounded px-2.5 py-0.5">
@@ -878,7 +879,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                   const [dx, dy, dz] = getCustomMeshDirectionVector(dir);
                                   const rebuilt = cm.segments.map((seg, idx) => {
                                     const len = Math.max(
-                                      CUSTOM_MESH_AUTO_SEGMENT_LEN,
+                                      CUSTOM_MESH_DEFAULT_SEGMENT_LEN,
                                       Math.hypot(
                                         seg.end[0] - seg.start[0],
                                         seg.end[1] - seg.start[1],
@@ -891,7 +892,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                         (acc, s) =>
                                           acc +
                                           Math.max(
-                                            CUSTOM_MESH_AUTO_SEGMENT_LEN,
+                                            CUSTOM_MESH_DEFAULT_SEGMENT_LEN,
                                             Math.hypot(
                                               s.end[0] - s.start[0],
                                               s.end[1] - s.start[1],
@@ -1027,9 +1028,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                               }
                             }
                             const end: [number, number, number] = [
-                              Number((start[0] + udx * CUSTOM_MESH_AUTO_SEGMENT_LEN).toFixed(3)),
-                              Number((start[1] + udy * CUSTOM_MESH_AUTO_SEGMENT_LEN).toFixed(3)),
-                              Number((start[2] + udz * CUSTOM_MESH_AUTO_SEGMENT_LEN).toFixed(3)),
+                              Number((start[0] + udx * CUSTOM_MESH_DEFAULT_SEGMENT_LEN).toFixed(3)),
+                              Number((start[1] + udy * CUSTOM_MESH_DEFAULT_SEGMENT_LEN).toFixed(3)),
+                              Number((start[2] + udz * CUSTOM_MESH_DEFAULT_SEGMENT_LEN).toFixed(3)),
                             ];
                             const dims = getSegmentDimensions(last, cm.radius);
                             const nextIdx = cm.segments.length;
@@ -1057,20 +1058,16 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                         <button
                           type="button"
                           disabled={cm.segments.length <= 1}
-                          data-guide="Undo Segment | Removes the last pinned segment from the Custom Mesh."
+                          data-testid="custom-mesh-delete-btn"
+                          data-guide="Delete Segment | Removes the selected segment from the Custom Mesh and keeps neighboring joints connected."
                           onClick={() => {
-                            const nextSegs = cm.segments.slice(0, -1);
                             setEmitter({
-                              customMesh: {
-                                ...cm,
-                                activeSegmentIndex: Math.min(activeIdx, nextSegs.length - 1),
-                                segments: nextSegs,
-                              },
+                              customMesh: deleteCustomMeshSegment(cm, activeIdx),
                             });
                           }}
-                          className="py-1 text-[10px] font-semibold rounded bg-[#171a20] border border-white/10 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
+                          className="py-1 text-[10px] font-semibold rounded bg-[#171a20] border border-rose-500/35 text-rose-300 hover:bg-rose-500/15 hover:text-rose-200 disabled:opacity-40 disabled:border-white/10 disabled:text-slate-400 cursor-pointer"
                         >
-                          Undo
+                          Delete
                         </button>
                         <button
                           type="button"

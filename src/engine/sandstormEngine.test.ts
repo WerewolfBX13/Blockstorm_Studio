@@ -18,11 +18,18 @@ import {
   createDefaultCustomMesh,
   createEmptySandstormEvents,
   createInitialSandstormState,
-  createNukeStarChainEvents,
+  deleteCustomMeshSegment,
   getSegmentDimensions,
   renameSandstormIdentifier,
   updateCustomMeshHandleFree3D,
+  updateCustomMeshRoot3D,
 } from './sandstormPresets';
+import { parseFlipbookDimensions } from '../utils/flipbookParser';
+import { saveImportedTextureToDevice } from '../utils/fileSave';
+import {
+  addOrUpdateCustomTextureEntry,
+  removeCustomTextureEntry,
+} from '../utils/customTextureLibrary';
 import {
   SandstormSimulationEngine,
   resolveChainedSandstormConfig,
@@ -63,25 +70,16 @@ test('registered built-in texture asset counts match pagination design', () => {
   assert.equal(BUILTIN_FLIPBOOK_TEXTURES.length, 18);
 });
 
-test('Nuke Star Chain contains the complete 4-stage recursive trigger hierarchy', () => {
-  const events = createNukeStarChainEvents();
-  const names = collectSandstormTreeNodeNames(events);
-
-  const expected = [
-    'Nuke_Star_Sparkle',
-    'Nuke_Star_Sphere_2',
-    'Nuke_Star_Sphere_3',
-    'Nuke_Star_Sparkle_2',
-    'Nuke_Star_Lighting',
-    'Nuke_Star_Column',
-    'Nuke_Star_Sparkle_3',
-    'Nuke_Star_Rings',
-  ];
-
-  for (const nodeName of expected) {
-    assert.ok(names.includes(nodeName), `Missing chain node: ${nodeName}`);
-  }
-  assert.equal(countSandstormTreeNodes(events), expected.length);
+test('Nuke Star Chain preset is removed and initial state defaults to Beam', () => {
+  assert.ok(
+    !SANDSTORM_PRESET_DEFINITIONS.some((p) => (p.name as string) === 'Nuke Star Chain'),
+    'Nuke Star Chain must be removed from SANDSTORM_PRESET_DEFINITIONS'
+  );
+  const state = createInitialSandstormState();
+  assert.equal(state.preset, 'Beam');
+  assert.equal(state.identifier, 'sandstorm:beam');
+  assert.equal(countSandstormTreeNodes(state.events), 0);
+  assert.deepEqual(collectSandstormTreeNodeNames(state.events), []);
 });
 
 test('SandstormSimulationEngine spawns across all 12 emitter shapes and interpolates size/rotation', () => {
@@ -258,34 +256,7 @@ test('collideWith none prevents collisions even below ground level', () => {
   );
 });
 
-test('SandstormSimulationEngine fires Nuke Star Chain and re-arms events across loop cycles', () => {
-  const engine = new SandstormSimulationEngine();
-  engine.reset(777);
-  const state = createInitialSandstormState();
-  const fired: Array<{ kind: string; name: string }> = [];
-
-  for (let i = 0; i < 80; i++) {
-    engine.step(0.04, state, true, 'once', {
-      onTrigger: (kind, node) => {
-        fired.push({ kind, name: node.name });
-      },
-    });
-  }
-
-  const firedNames = fired.map((f) => f.name);
-  for (const name of [
-    'Nuke_Star_Sparkle',
-    'Nuke_Star_Sphere_2',
-    'Nuke_Star_Sphere_3',
-    'Nuke_Star_Sparkle_2',
-    'Nuke_Star_Lighting',
-    'Nuke_Star_Column',
-    'Nuke_Star_Sparkle_3',
-    'Nuke_Star_Rings',
-  ]) {
-    assert.ok(firedNames.includes(name), `Missing cascade firing: ${name}`);
-  }
-
+test('SandstormSimulationEngine re-arms events across loop cycles', () => {
   // Loop mode must re-fire atSpawn and atDeath across multiple lifetime cycles
   const loopEngine = new SandstormSimulationEngine();
   loopEngine.reset(555);
@@ -416,6 +387,40 @@ test('dual export round-trips v1.1 Mod JSON, migrates legacy v1.0 events, and em
   state.emitter.flowType = 'tail_to_root';
   state.emitter.boundToCage = true;
   state.emitter.disableParticleRotation = false;
+  state.events = {
+    ...createEmptySandstormEvents(),
+    atSpawn: [
+      {
+        id: 'rt-1',
+        name: 'Stage_1',
+        action: 'spawnParticle',
+        preset: 'Sparkle',
+        enabled: true,
+        delaySec: 0,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 12,
+        children: {
+          ...createEmptySandstormEvents(),
+          atDeath: [
+            {
+              id: 'rt-2',
+              name: 'Stage_2',
+              action: 'spawnParticle',
+              preset: 'Dust',
+              enabled: true,
+              delaySec: 0,
+              offsetPos: [0, 0.2, 0],
+              inheritedVelocity: 0.1,
+              scaleMultiplier: 0.8,
+              particleCount: 8,
+            },
+          ],
+        },
+      },
+    ],
+  };
   assert.equal(state.identifier, 'sandstorm:custom_nuke');
   assert.equal(clampSandstormNumber(2000, 10, 1200, false), 1200);
   assert.equal(clampSandstormNumber(2000, 10, 1200, true), 2000);
@@ -431,7 +436,7 @@ test('dual export round-trips v1.1 Mod JSON, migrates legacy v1.0 events, and em
   assert.equal(parsed.emitter.shape, 'hexagram');
   assert.equal(parsed.emitter.flowType, 'tail_to_root');
   assert.equal(parsed.emitter.boundToCage, true);
-  assert.equal(countSandstormTreeNodes(parsed.events), 8);
+  assert.equal(countSandstormTreeNodes(parsed.events), 2);
 
   // Legacy migration test
   const legacy = {
@@ -697,30 +702,176 @@ test('rainbowSprites varies sprite colors and round-trips new fields through exp
   assert.equal(snow.particle_effect.components['minecraft:particle_motion_dynamic'], undefined);
 });
 
-test('updateCustomMeshHandleFree3D auto-segments every 0.5 blocks and pins individual joints', () => {
+test('Custom Mesh dragging does not auto-add segments, allows moving blue root, and deletes selected segment cleanly', () => {
   const cm = createDefaultCustomMesh('right', 0.25);
   assert.equal(cm.directionLocked, false);
   assert.equal(cm.segments.length, 2);
 
-  // Pull tail diagonally upward in 3D by ~1.6 blocks from seg[1].start=[0.5,0,0]
-  const tipStart = cm.segments[1].start;
-  const target: [number, number, number] = [tipStart[0] + 1.2, 0.9, 0.55];
+  // Pull tail far past 0.5 blocks in 3D: segment count MUST stay 2 (no auto-add)
+  const target: [number, number, number] = [2.4, 1.1, 0.75];
   const pulled = updateCustomMeshHandleFree3D(cm, 1, target);
-  assert.ok(pulled.segments.length >= 4, `Expected auto-created 0.5m segments, got ${pulled.segments.length}`);
-  assert.ok(pulled.segments.every((s) => s.pinned === true));
-  // Verify intermediate segment length is ~0.5
-  const seg1 = pulled.segments[1];
-  const seg1Len = Math.hypot(
-    seg1.end[0] - seg1.start[0],
-    seg1.end[1] - seg1.start[1],
-    seg1.end[2] - seg1.start[2]
-  );
-  assert.ok(Math.abs(seg1Len - 0.5) < 0.02, `Expected 0.5m auto-segment step, got ${seg1Len}`);
+  assert.equal(pulled.segments.length, 2, 'Dragging tail must NOT auto-create segments');
+  assert.deepEqual(pulled.segments[1].end, target);
 
-  // Dragging an intermediate pinned joint keeps the next segment's start glued to it
-  const movedJoint = updateCustomMeshHandleFree3D(pulled, 1, [0.4, 0.35, -0.25]);
-  assert.deepEqual(movedJoint.segments[1].end, [0.4, 0.35, -0.25]);
-  assert.deepEqual(movedJoint.segments[2].start, [0.4, 0.35, -0.25]);
+  // Moving the blue root sphere updates segments[0].start while keeping segments[0].end anchored
+  const movedRoot = updateCustomMeshRoot3D(pulled, [-0.5, 0.25, -0.3]);
+  assert.deepEqual(movedRoot.segments[0].start, [-0.5, 0.25, -0.3]);
+  assert.deepEqual(movedRoot.segments[0].end, pulled.segments[0].end);
+
+  // Deleting an intermediate segment stitches its neighbor cleanly
+  const withThree = {
+    ...movedRoot,
+    segments: [
+      { ...movedRoot.segments[0], end: [0.5, 0, 0] as [number, number, number] },
+      {
+        start: [0.5, 0, 0] as [number, number, number],
+        end: [1.0, 0.5, 0] as [number, number, number],
+        radius: 0.25,
+        pinned: true,
+      },
+      {
+        start: [1.0, 0.5, 0] as [number, number, number],
+        end: [1.8, 0.2, 0] as [number, number, number],
+        radius: 0.25,
+        pinned: true,
+      },
+    ],
+  };
+  const deletedMid = deleteCustomMeshSegment(withThree, 1);
+  assert.equal(deletedMid.segments.length, 2);
+  assert.deepEqual(deletedMid.segments[1].start, deletedMid.segments[0].end);
+
+  // Deleting the last remaining segment is a safe no-op
+  const oneLeft = deleteCustomMeshSegment(deletedMid, 0);
+  assert.equal(oneLeft.segments.length, 1);
+  const stillOne = deleteCustomMeshSegment(oneLeft, 0);
+  assert.equal(stillOne.segments.length, 1);
+});
+
+test('parseFlipbookDimensions auto-detects 16x?? vertical and horizontal strips', () => {
+  assert.deepEqual(parseFlipbookDimensions(16, 48), {
+    columns: 1,
+    rows: 3,
+    frames: 3,
+    frameWidth: 16,
+    frameHeight: 16,
+    autoDetected: true,
+  });
+  assert.deepEqual(parseFlipbookDimensions(16, 128), {
+    columns: 1,
+    rows: 8,
+    frames: 8,
+    frameWidth: 16,
+    frameHeight: 16,
+    autoDetected: true,
+  });
+  assert.deepEqual(parseFlipbookDimensions(16, 480), {
+    columns: 1,
+    rows: 30,
+    frames: 30,
+    frameWidth: 16,
+    frameHeight: 16,
+    autoDetected: true,
+  });
+  assert.deepEqual(parseFlipbookDimensions(64, 16), {
+    columns: 4,
+    rows: 1,
+    frames: 4,
+    frameWidth: 16,
+    frameHeight: 16,
+    autoDetected: true,
+  });
+  assert.deepEqual(parseFlipbookDimensions(32, 128), {
+    columns: 1,
+    rows: 4,
+    frames: 4,
+    frameWidth: 32,
+    frameHeight: 32,
+    autoDetected: true,
+  });
+  assert.equal(parseFlipbookDimensions(16, 16)?.autoDetected, false);
+});
+
+test('saveImportedTextureToDevice routes to PC assets folder or mobile app data', async () => {
+  const samplePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  const origWindow = (globalThis as { window?: unknown }).window;
+  try {
+    // PC Electron bridge
+    let pcCall: { filename: string; dataUrl: string } | null = null;
+    (globalThis as { window?: unknown }).window = {
+      blockstormDesktop: {
+        saveTextureAsset: async (filename: string, dataUrl: string) => {
+          pcCall = { filename, dataUrl };
+          return { savedPath: `assets/${filename}` };
+        },
+      },
+    };
+    const pcRes = await saveImportedTextureToDevice('../evil/spark_strip.png', samplePng);
+    assert.equal(pcRes.target, 'pc_assets');
+    assert.equal(pcRes.savedPath, 'assets/spark_strip.png');
+    assert.equal((pcCall as { filename: string } | null)?.filename, 'spark_strip.png');
+
+    // Mobile Capacitor app data directory
+    let capWrite: { path: string; directory: string; data: string } | null = null;
+    (globalThis as { window?: unknown }).window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          Filesystem: {
+            mkdir: async () => undefined,
+            writeFile: async (opts: { path: string; directory: string; data: string }) => {
+              capWrite = opts;
+            },
+          },
+        },
+      },
+    };
+    const mobRes = await saveImportedTextureToDevice('fire_flip.png', samplePng);
+    assert.equal(mobRes.target, 'mobile_app_data');
+    assert.equal((capWrite as { directory: string } | null)?.directory, 'DATA');
+    assert.equal((capWrite as { path: string } | null)?.path, 'textures/fire_flip.png');
+  } finally {
+    if (origWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = origWindow;
+    }
+  }
+});
+
+test('customTextureLibrary saves, updates, and removes imported textures for Built-in Particle Textures inventory', () => {
+  const pngA = 'data:image/png;base64,AAA=';
+  const pngB = 'data:image/png;base64,BBB=';
+  let list = addOrUpdateCustomTextureEntry([], {
+    mode: 'flipbook',
+    name: 'my_fire_strip.png',
+    dataUrl: pngA,
+    columns: 1,
+    rows: 8,
+    fps: 12,
+    now: 100,
+  });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].label, 'my fire strip');
+  assert.equal(list[0].rows, 8);
+
+  // Re-importing same mode + name updates in place instead of duplicating
+  list = addOrUpdateCustomTextureEntry(list, {
+    mode: 'flipbook',
+    name: 'my_fire_strip.png',
+    dataUrl: pngB,
+    columns: 1,
+    rows: 10,
+    fps: 15,
+    now: 200,
+  });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].dataUrl, pngB);
+  assert.equal(list[0].rows, 10);
+
+  // Removing clears it cleanly
+  list = removeCustomTextureEntry(list, list[0].id);
+  assert.equal(list.length, 0);
 });
 
 test('per-segment Bounding Dimensions and chained trigger metadata round-trip cleanly', () => {

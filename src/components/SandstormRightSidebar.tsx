@@ -4,7 +4,6 @@ import {
   FileCode2,
   Flame,
   Search,
-  Sparkles,
   Upload,
 } from 'lucide-react';
 import {
@@ -17,7 +16,6 @@ import {
 import {
   SANDSTORM_PRESET_DEFINITIONS,
   applySandstormPreset,
-  countSandstormTreeNodes,
 } from '../engine/sandstormPresets';
 import { VFX_COLOR_PALETTES } from '../engine/vfxPresets';
 import {
@@ -168,36 +166,6 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
               />
             </div>
           )}
-
-          {/* Featured Nuke Star Chain Card */}
-          <section className="space-y-2">
-            <button
-              type="button"
-              onClick={() => selectPreset('Nuke Star Chain')}
-              data-testid="nuke-star-chain-btn"
-              data-guide="Nuke Star Chain | Loads the 4-stage cascading trigger example combining Sphere, Sparkle Suckle, Ground Snap, Lightning, Column, and Shock Rings."
-              className={`w-full p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                state.preset === 'Nuke Star Chain'
-                  ? 'bg-amber-500/20 border-amber-400 text-amber-100'
-                  : 'bg-[#121418] border-amber-500/35 hover:border-amber-400 text-slate-200'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                  <span>Nuke Star Chain</span>
-                </span>
-                <span className="text-[10px] font-mono text-amber-300 tabular-nums">
-                  {state.preset === 'Nuke Star Chain'
-                    ? `${countSandstormTreeNodes(state.events)} nodes`
-                    : '4-stage'}
-                </span>
-              </div>
-              <p className="text-[10px] text-slate-300/80 mt-1 leading-snug">
-                Sphere → Sparkle Suckle → Ground Snap → Lightning → Column → Rings
-              </p>
-            </button>
-          </section>
 
           {/* Search & Category Filter */}
           <section className="space-y-2">

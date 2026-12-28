@@ -30,7 +30,7 @@ export function getCustomMeshDirectionVector(
   }
 }
 
-export const CUSTOM_MESH_AUTO_SEGMENT_LEN = 0.5;
+export const CUSTOM_MESH_DEFAULT_SEGMENT_LEN = 0.5;
 
 export function getSegmentDimensions(
   seg: { radius: number; dimensions?: [number, number, number] },
@@ -105,86 +105,107 @@ export function cloneCustomMesh(cfg?: SandstormCustomMeshConfig): SandstormCusto
 }
 
 /**
- * Updates a dragged red sphere handle in full 3D local cage space.
- * - For the tail (last) segment: automatically creates and pins a new segment every 0.5 blocks pulled.
- * - For any pinned intermediate segment: moves only that red joint sphere, keeping neighbors connected.
+ * Updates a dragged red sphere handle in full 3D local cage space without auto-adding segments.
+ * Keeps adjacent segment starts glued when moving an intermediate joint.
  */
 export function updateCustomMeshHandleFree3D(
   cfg: SandstormCustomMeshConfig,
   segmentIndex: number,
-  targetEndLocal: [number, number, number],
-  autoSegmentStep = CUSTOM_MESH_AUTO_SEGMENT_LEN
+  targetEndLocal: [number, number, number]
 ): SandstormCustomMeshConfig {
   const cloned = cloneCustomMesh(cfg);
   const segs = cloned.segments;
   const idx = Math.max(0, Math.min(segs.length - 1, segmentIndex));
   const round3 = (n: number) => Number(n.toFixed(3));
-  const target: [number, number, number] = [
-    round3(targetEndLocal[0]),
-    round3(targetEndLocal[1]),
-    round3(targetEndLocal[2]),
-  ];
+  const cur = segs[idx];
 
-  // If dragging an earlier pinned joint, keep adjacent segment starts glued to it
-  if (idx < segs.length - 1) {
-    segs[idx] = { ...segs[idx], end: target, pinned: true };
-    segs[idx + 1] = { ...segs[idx + 1], start: [...target] };
-    return {
-      ...cloned,
-      activeSegmentIndex: idx,
-      segments: segs,
-    };
+  let tx = targetEndLocal[0];
+  let ty = targetEndLocal[1];
+  let tz = targetEndLocal[2];
+  const dx = tx - cur.start[0];
+  const dy = ty - cur.start[1];
+  const dz = tz - cur.start[2];
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.12) {
+    const scale = dist > 1e-5 ? 0.12 / dist : 0;
+    tx = dist > 1e-5 ? cur.start[0] + dx * scale : cur.start[0] + 0.12;
+    ty = dist > 1e-5 ? cur.start[1] + dy * scale : cur.start[1];
+    tz = dist > 1e-5 ? cur.start[2] + dz * scale : cur.start[2];
   }
 
-  // Dragging the tail red sphere: auto-create pinned segments every 0.5 blocks
-  let curIdx = idx;
-  const maxSegments = 48;
-  while (segs.length < maxSegments) {
-    const cur = segs[curIdx];
-    const dx = target[0] - cur.start[0];
-    const dy = target[1] - cur.start[1];
-    const dz = target[2] - cur.start[2];
-    const dist = Math.hypot(dx, dy, dz);
-    if (dist <= autoSegmentStep + 0.001) {
-      segs[curIdx] = {
-        ...cur,
-        end: [
-          round3(cur.start[0] + (dist < 0.12 ? (dx / (dist || 1)) * 0.12 : dx)),
-          round3(cur.start[1] + (dist < 0.12 ? (dy / (dist || 1)) * 0.12 : dy)),
-          round3(cur.start[2] + (dist < 0.12 ? (dz / (dist || 1)) * 0.12 : dz)),
-        ],
-        pinned: true,
-      };
-      break;
-    }
-
-    const ux = dx / dist;
-    const uy = dy / dist;
-    const uz = dz / dist;
-    const pinnedEnd: [number, number, number] = [
-      round3(cur.start[0] + ux * autoSegmentStep),
-      round3(cur.start[1] + uy * autoSegmentStep),
-      round3(cur.start[2] + uz * autoSegmentStep),
-    ];
-    const segDims = getSegmentDimensions(cur, cloned.radius);
-    segs[curIdx] = {
-      ...cur,
-      end: pinnedEnd,
-      pinned: true,
-    };
-    segs.push({
-      start: [...pinnedEnd],
-      end: [...target],
-      radius: cur.radius,
-      dimensions: [...segDims],
-      pinned: true,
-    });
-    curIdx = segs.length - 1;
+  const target: [number, number, number] = [round3(tx), round3(ty), round3(tz)];
+  segs[idx] = { ...cur, end: target, pinned: true };
+  if (idx < segs.length - 1) {
+    segs[idx + 1] = { ...segs[idx + 1], start: [...target] };
   }
 
   return {
     ...cloned,
-    activeSegmentIndex: segs.length - 1,
+    activeSegmentIndex: idx,
+    segments: segs,
+  };
+}
+
+/**
+ * Moves the blue root sphere (segments[0].start) while keeping segment[0].end anchored.
+ */
+export function updateCustomMeshRoot3D(
+  cfg: SandstormCustomMeshConfig,
+  targetStartLocal: [number, number, number]
+): SandstormCustomMeshConfig {
+  const cloned = cloneCustomMesh(cfg);
+  const segs = cloned.segments;
+  const first = segs[0];
+  const round3 = (n: number) => Number(n.toFixed(3));
+
+  let tx = targetStartLocal[0];
+  let ty = targetStartLocal[1];
+  let tz = targetStartLocal[2];
+  const dx = tx - first.end[0];
+  const dy = ty - first.end[1];
+  const dz = tz - first.end[2];
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.12) {
+    const scale = dist > 1e-5 ? 0.12 / dist : 0;
+    tx = dist > 1e-5 ? first.end[0] + dx * scale : first.end[0] - 0.12;
+    ty = dist > 1e-5 ? first.end[1] + dy * scale : first.end[1];
+    tz = dist > 1e-5 ? first.end[2] + dz * scale : first.end[2];
+  }
+
+  segs[0] = {
+    ...first,
+    start: [round3(tx), round3(ty), round3(tz)],
+  };
+
+  return {
+    ...cloned,
+    segments: segs,
+  };
+}
+
+/**
+ * Deletes the selected segment (when more than one exists) and stitches adjacent joints together.
+ */
+export function deleteCustomMeshSegment(
+  cfg: SandstormCustomMeshConfig,
+  segmentIndex: number
+): SandstormCustomMeshConfig {
+  const cloned = cloneCustomMesh(cfg);
+  const segs = cloned.segments;
+  if (segs.length <= 1) {
+    return cloned;
+  }
+  const idx = Math.max(0, Math.min(segs.length - 1, segmentIndex));
+  if (idx > 0 && idx < segs.length - 1) {
+    segs[idx + 1] = {
+      ...segs[idx + 1],
+      start: [...segs[idx - 1].end],
+    };
+  }
+  segs.splice(idx, 1);
+  return {
+    ...cloned,
+    activeSegmentIndex: Math.max(0, Math.min(idx, segs.length - 1)),
     segments: segs,
   };
 }
@@ -294,175 +315,6 @@ export function createEmptySandstormEvents(): SandstormEventsConfig {
   return {
     atSpawn: [],
     atLifetime: [],
-    atCollision: [],
-    atDeath: [],
-    advanced: { ...DEFAULT_SANDSTORM_ADVANCED_EVENTS },
-  };
-}
-
-export function createNukeStarChainEvents(): SandstormEventsConfig {
-  return {
-    atSpawn: [
-      {
-        id: 'nuke-star-sparkle',
-        name: 'Nuke_Star_Sparkle',
-        action: 'spawnParticle',
-        preset: 'Sparkle',
-        enabled: true,
-        delaySec: 0,
-        offsetPos: [0, 0, 0],
-        inheritedVelocity: 0.15,
-        scaleMultiplier: 0.65,
-        particleCount: 26,
-        primaryColor: '#fde68a',
-        secondaryColor: '#f59e0b',
-        accentColor: '#ffffff',
-        radialVelocity: -5.5, // sparkle suckle in
-      },
-    ],
-    atLifetime: [
-      {
-        id: 'nuke-star-sphere-2',
-        name: 'Nuke_Star_Sphere_2',
-        action: 'spawnParticle',
-        preset: 'Cluster',
-        enabled: true,
-        delaySec: 0.35,
-        triggerPoint: 0.35,
-        offsetPos: [0, 0, 0],
-        inheritedVelocity: 0.2,
-        scaleMultiplier: 1.25,
-        particleCount: 28,
-        primaryColor: '#fb923c',
-        secondaryColor: '#7c2d12',
-        accentColor: '#fef08a',
-        radialVelocity: 2.2,
-      },
-      {
-        id: 'nuke-star-sphere-3',
-        name: 'Nuke_Star_Sphere_3',
-        action: 'evolve',
-        preset: 'Explosion',
-        enabled: true,
-        delaySec: 0.85,
-        triggerPoint: 0.65,
-        offsetPos: [0, -0.6, 0],
-        inheritedVelocity: 0.1,
-        scaleMultiplier: 1.15,
-        particleCount: 24,
-        primaryColor: '#f97316',
-        secondaryColor: '#431407',
-        accentColor: '#fef9c3',
-        snapToGround: true,
-        children: {
-          atSpawn: [
-            {
-              id: 'nuke-star-sparkle-2',
-              name: 'Nuke_Star_Sparkle_2',
-              action: 'spawnParticle',
-              preset: 'Sparkle',
-              enabled: true,
-              delaySec: 0,
-              offsetPos: [0, 0.2, 0],
-              inheritedVelocity: 0.1,
-              scaleMultiplier: 0.55,
-              particleCount: 22,
-              primaryColor: '#fef08a',
-              secondaryColor: '#ea580c',
-              accentColor: '#ffffff',
-              radialVelocity: -6.2, // sparkle suckle in
-            },
-          ],
-          atLifetime: [
-            {
-              id: 'nuke-star-lighting',
-              name: 'Nuke_Star_Lighting',
-              action: 'spawnParticle',
-              preset: 'Aura',
-              enabled: true,
-              delaySec: 0.25,
-              triggerPoint: 0.3,
-              offsetPos: [0, 0.2, 0],
-              inheritedVelocity: 0.05,
-              scaleMultiplier: 1.2,
-              particleCount: 26,
-              primaryColor: '#fef08a',
-              secondaryColor: '#b45309',
-              accentColor: '#ffffff',
-              children: {
-                atSpawn: [],
-                atLifetime: [
-                  {
-                    id: 'nuke-star-column',
-                    name: 'Nuke_Star_Column',
-                    action: 'evolve',
-                    preset: 'Geyser',
-                    enabled: true,
-                    delaySec: 0.35,
-                    triggerPoint: 0.55,
-                    offsetPos: [0, 0, 0],
-                    inheritedVelocity: 0.1,
-                    scaleMultiplier: 1.35,
-                    particleCount: 38,
-                    primaryColor: '#f59e0b',
-                    secondaryColor: '#7c2d12',
-                    accentColor: '#fffbeb',
-                    children: {
-                      atSpawn: [
-                        {
-                          id: 'nuke-star-sparkle-3',
-                          name: 'Nuke_Star_Sparkle_3',
-                          action: 'spawnParticle',
-                          preset: 'Sparkle',
-                          enabled: true,
-                          delaySec: 0,
-                          offsetPos: [0, 1.2, 0],
-                          inheritedVelocity: 0.35,
-                          scaleMultiplier: 0.6,
-                          particleCount: 24,
-                          primaryColor: '#fef3c7',
-                          secondaryColor: '#d97706',
-                          accentColor: '#ffffff',
-                          radialVelocity: 3.4,
-                        },
-                      ],
-                      atLifetime: [
-                        {
-                          id: 'nuke-star-rings',
-                          name: 'Nuke_Star_Rings',
-                          action: 'spawnParticle',
-                          preset: 'Circle',
-                          enabled: true,
-                          delaySec: 0.2,
-                          triggerPoint: 0.35,
-                          offsetPos: [0, 0.35, 0],
-                          inheritedVelocity: 0,
-                          scaleMultiplier: 1.75,
-                          particleCount: 32,
-                          primaryColor: '#fbbf24',
-                          secondaryColor: '#78350f',
-                          accentColor: '#fef9c3',
-                          radialVelocity: 6.0,
-                        },
-                      ],
-                      atCollision: [],
-                      atDeath: [],
-                      advanced: { ...DEFAULT_SANDSTORM_ADVANCED_EVENTS },
-                    },
-                  },
-                ],
-                atCollision: [],
-                atDeath: [],
-                advanced: { ...DEFAULT_SANDSTORM_ADVANCED_EVENTS },
-              },
-            },
-          ],
-          atCollision: [],
-          atDeath: [],
-          advanced: { ...DEFAULT_SANDSTORM_ADVANCED_EVENTS },
-        },
-      },
-    ],
     atCollision: [],
     atDeath: [],
     advanced: { ...DEFAULT_SANDSTORM_ADVANCED_EVENTS },
@@ -1272,36 +1124,6 @@ export const SANDSTORM_PRESET_DEFINITIONS: SandstormPresetDefinition[] = [
     },
     fluid: { viscosity: 2.0, surfaceTension: 0.46, metaballRadius: 0.96, rimGlow: 1.85, emissive: 1.55, primaryColor: '#ea580c', secondaryColor: '#7f1d1d', accentColor: '#fef08a' },
   },
-
-  // ─── FEATURED MULTI-STAGE TRIGGER CHAIN ────────────────────────────────────
-  {
-    name: 'Nuke Star Chain',
-    group: 'chain',
-    category: 'Impact',
-    description: 'Full 4-stage cascading chain: Sphere -> Sparkle Suckle -> Snap -> Lightning -> Column -> Shock Rings.',
-    emitter: {
-      shape: 'sphere',
-      dimensions: [1.1, 1.1, 1.1],
-      flowVelocity: [0, 0.25, 0],
-      spread: 0.8,
-      radialVelocity: 1.1,
-      gravity: -1.2,
-      drag: 0.7,
-      turbulence: 1.4,
-      swirl: 3.2,
-      particleAmount: 420,
-      emissionRate: 0,
-      burstCount: 28,
-      pulseInterval: 3.2,
-      lifetime: 1.45,
-      initialSize: 0.68,
-      endSize: 0.34,
-      endRotation: 360,
-    },
-    fluid: { viscosity: 2.8, surfaceTension: 0.42, metaballRadius: 1.05, gooOpacity: 0.95, rimGlow: 2.1, emissive: 1.65, primaryColor: '#f59e0b', secondaryColor: '#7c2d12', accentColor: '#fffbeb' },
-    collision: { hitboxBehavior: 'splat_pool', bounceFactor: 0.25, poolSpread: 2.2 },
-    events: createNukeStarChainEvents(),
-  },
 ];
 
 export function findSandstormPreset(name: string): SandstormPresetDefinition {
@@ -1335,7 +1157,7 @@ export function cloneSandstormEvents(events: SandstormEventsConfig): SandstormEv
 }
 
 export function createInitialSandstormState(): SandstormProjectState {
-  const base = findSandstormPreset('Nuke Star Chain');
+  const base = findSandstormPreset('Beam');
   return {
     identifier: slugifySandstormIdentifier(base.name),
     isIdentifierCustom: false,

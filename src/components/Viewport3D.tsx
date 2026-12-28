@@ -46,6 +46,7 @@ import {
   createDefaultCustomMesh,
   getCustomMeshDirectionVector,
   updateCustomMeshHandleFree3D,
+  updateCustomMeshRoot3D,
 } from '../engine/sandstormPresets';
 import { resolveChainedVfxState } from '../engine/vfxImport';
 import { applyVfxPreset, createInitialVfxState } from '../engine/vfxPresets';
@@ -599,8 +600,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       bottomView.orb,
     ];
 
-    // Custom Mesh red tail sphere drag state + Slow-Mo double-tap state
+    // Custom Mesh blue root / red joint sphere drag state + Slow-Mo double-tap state
     let isDraggingTail = false;
+    let isDraggingRoot = false;
     let tailDragStartSegLen = 1.4;
     let tailDragSegIndex = 0;
     let tailDragDir: [number, number, number] = [1, 0, 0];
@@ -630,23 +632,58 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         sandstormControllerRef.current
       ) {
         const segHandles = sandstormControllerRef.current.getCustomMeshSegmentHandles();
-        if (segHandles.length > 0) {
+        const rootHandle = sandstormControllerRef.current.getCustomMeshRootHandle();
+        const allHandles = rootHandle ? [rootHandle, ...segHandles] : segHandles;
+        if (allHandles.length > 0) {
           updateDragMouse(e);
           _dragRaycaster.setFromCamera(_dragMouse, defaultCamera);
-          const hits = _dragRaycaster.intersectObjects(segHandles, false);
+          const hits = _dragRaycaster.intersectObjects(allHandles, false);
           if (hits.length > 0) {
             const hitHandle = hits[0].object as THREE.Mesh;
             const cm =
               sandstormStateRef.current.emitter.customMesh ??
               createDefaultCustomMesh('right', 0.28);
+            const dir = getCustomMeshDirectionVector(cm.direction);
+            tailDragDir = dir;
+            hitHandle.getWorldPosition(_dragHandlePos);
+            defaultCamera.getWorldDirection(_dragCamDir).negate();
+            _dragPlane.setFromNormalAndCoplanarPoint(_dragCamDir, _dragHandlePos);
+            _dragRaycaster.ray.intersectPlane(_dragPlane, _dragStartWorld);
+            defaultOrbit.enabled = false;
+            transformControls.enabled = false;
+            renderer.domElement.setPointerCapture?.(e.pointerId);
+            renderer.domElement.style.cursor = 'grabbing';
+
+            if (rootHandle && hitHandle === rootHandle) {
+              const first = cm.segments[0];
+              tailDragStartSegLen = Math.max(
+                0.12,
+                (first.end[0] - first.start[0]) * dir[0] +
+                  (first.end[1] - first.start[1]) * dir[1] +
+                  (first.end[2] - first.start[2]) * dir[2]
+              );
+              isDraggingRoot = true;
+              isDraggingTail = true;
+              onChangeSandstormRef.current?.((prev) => {
+                const curCm = prev.emitter.customMesh ?? createDefaultCustomMesh('right', 0.28);
+                return {
+                  ...prev,
+                  emitter: {
+                    ...prev.emitter,
+                    customMesh: { ...curCm, activeSegmentIndex: 0 },
+                  },
+                };
+              });
+              e.stopPropagation();
+              return;
+            }
+
             const rawIdx =
               typeof hitHandle.userData?.segmentIndex === 'number'
                 ? hitHandle.userData.segmentIndex
                 : Math.max(0, cm.segments.length - 1);
             const segIdx = Math.max(0, Math.min(cm.segments.length - 1, rawIdx));
             const seg = cm.segments[segIdx];
-            const dir = getCustomMeshDirectionVector(cm.direction);
-            tailDragDir = dir;
             tailDragSegIndex = segIdx;
             tailDragStartSegLen = Math.max(
               0.25,
@@ -654,15 +691,8 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 (seg.end[1] - seg.start[1]) * dir[1] +
                 (seg.end[2] - seg.start[2]) * dir[2]
             );
-            hitHandle.getWorldPosition(_dragHandlePos);
-            defaultCamera.getWorldDirection(_dragCamDir).negate();
-            _dragPlane.setFromNormalAndCoplanarPoint(_dragCamDir, _dragHandlePos);
-            _dragRaycaster.ray.intersectPlane(_dragPlane, _dragStartWorld);
+            isDraggingRoot = false;
             isDraggingTail = true;
-            defaultOrbit.enabled = false;
-            transformControls.enabled = false;
-            renderer.domElement.setPointerCapture?.(e.pointerId);
-            renderer.domElement.style.cursor = 'grabbing';
             onChangeSandstormRef.current?.((prev) => {
               const curCm = prev.emitter.customMesh ?? createDefaultCustomMesh('right', 0.28);
               return {
@@ -742,7 +772,48 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           _dragCageQuat.setFromEuler(_euler).invert();
           const cmNow = curState.emitter.customMesh ?? createDefaultCustomMesh('right', 0.28);
 
-          if (cmNow.directionLocked) {
+          if (isDraggingRoot) {
+            if (cmNow.directionLocked) {
+              _dragDeltaWorld.subVectors(_dragHit, _dragStartWorld);
+              _dragDeltaLocal.copy(_dragDeltaWorld).applyQuaternion(_dragCageQuat);
+              _dragDirVec.set(tailDragDir[0], tailDragDir[1], tailDragDir[2]);
+              const proj = _dragDeltaLocal.dot(_dragDirVec);
+              const nextLen = Math.max(0.12, Math.min(12.0, tailDragStartSegLen - proj));
+              const first = cmNow.segments[0];
+              const nextCm = updateCustomMeshRoot3D(cmNow, [
+                first.end[0] - tailDragDir[0] * nextLen,
+                first.end[1] - tailDragDir[1] * nextLen,
+                first.end[2] - tailDragDir[2] * nextLen,
+              ]);
+              onChangeSandstormRef.current?.((prev) => ({
+                ...prev,
+                emitter: {
+                  ...prev.emitter,
+                  customMesh: nextCm,
+                },
+              }));
+            } else {
+              const origin = curState.origin || [0, 1.5, 0];
+              _dragDeltaWorld.set(
+                _dragHit.x - origin[0],
+                _dragHit.y - origin[1],
+                _dragHit.z - origin[2]
+              );
+              _dragDeltaLocal.copy(_dragDeltaWorld).applyQuaternion(_dragCageQuat);
+              const nextCm = updateCustomMeshRoot3D(cmNow, [
+                _dragDeltaLocal.x,
+                _dragDeltaLocal.y,
+                _dragDeltaLocal.z,
+              ]);
+              onChangeSandstormRef.current?.((prev) => ({
+                ...prev,
+                emitter: {
+                  ...prev.emitter,
+                  customMesh: nextCm,
+                },
+              }));
+            }
+          } else if (cmNow.directionLocked) {
             _dragDeltaWorld.subVectors(_dragHit, _dragStartWorld);
             _dragDeltaLocal.copy(_dragDeltaWorld).applyQuaternion(_dragCageQuat);
             _dragDirVec.set(tailDragDir[0], tailDragDir[1], tailDragDir[2]);
@@ -763,6 +834,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                   ] as [number, number, number],
                 };
               });
+              if (idx < segments.length - 1) {
+                segments[idx + 1] = {
+                  ...segments[idx + 1],
+                  start: [...segments[idx].end] as [number, number, number],
+                };
+              }
               return {
                 ...prev,
                 emitter: {
@@ -772,7 +849,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               };
             });
           } else {
-            // Free camera-tilt 3D pulling with 0.5-block auto-segmentation and individual pinned red spheres
+            // Free camera-tilt 3D dragging without automatic segment creation
             const origin = curState.origin || [0, 1.5, 0];
             _dragDeltaWorld.set(
               _dragHit.x - origin[0],
@@ -798,7 +875,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         return;
       }
 
-      // Throttled hover cursor feedback on any pinned red sphere handle
+      // Throttled hover cursor feedback on blue root and red joint sphere handles
       if (
         editorModeRef.current === 'sandstorm' &&
         sandstormStateRef.current.emitter.shape === 'mesh' &&
@@ -809,10 +886,12 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         if (now - lastHoverCheck < 50) return;
         lastHoverCheck = now;
         const segHandles = sandstormControllerRef.current.getCustomMeshSegmentHandles();
-        if (segHandles.length > 0) {
+        const rootHandle = sandstormControllerRef.current.getCustomMeshRootHandle();
+        const allHandles = rootHandle ? [rootHandle, ...segHandles] : segHandles;
+        if (allHandles.length > 0) {
           updateDragMouse(e);
           _dragRaycaster.setFromCamera(_dragMouse, defaultCamera);
-          const hits = _dragRaycaster.intersectObjects(segHandles, false);
+          const hits = _dragRaycaster.intersectObjects(allHandles, false);
           renderer.domElement.style.cursor = hits.length > 0 ? 'grab' : '';
         }
       } else if (renderer.domElement.style.cursor) {
@@ -823,6 +902,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
     const handlePointerUp = (e: PointerEvent) => {
       if (isDraggingTail) {
         isDraggingTail = false;
+        isDraggingRoot = false;
         defaultOrbit.enabled = true;
         renderer.domElement.releasePointerCapture?.(e.pointerId);
         renderer.domElement.style.cursor = '';

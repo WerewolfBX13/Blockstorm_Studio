@@ -674,6 +674,11 @@ export class SandstormViewportController {
     return this.cmSegmentHandles;
   }
 
+  getCustomMeshRootHandle(): THREE.Mesh | null {
+    if (!this.wireframeGroup.visible || !this.customMeshGroup.visible) return null;
+    return this.cmRootHandle;
+  }
+
   private clearGroupMeshes(group: THREE.Group) {
     while (group.children.length > 0) {
       const child = group.children[0];

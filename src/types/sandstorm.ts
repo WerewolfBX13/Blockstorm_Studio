@@ -73,8 +73,7 @@ export type FirebreathPresetName = (typeof FIREBREATH_X_PRESETS)[number];
 
 export type SandstormAnyPresetName =
   | SandstormCorePresetName
-  | FirebreathPresetName
-  | 'Nuke Star Chain';
+  | FirebreathPresetName;
 
 export type SandstormTriggerKind = 'atSpawn' | 'atLifetime' | 'atCollision' | 'atDeath';
 

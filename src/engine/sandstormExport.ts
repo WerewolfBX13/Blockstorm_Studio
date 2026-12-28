@@ -358,7 +358,7 @@ export function parseSandstormModJson(rawText: string): SandstormProjectState {
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('Invalid Sandstorm JSON file.');
   }
-  const presetDef = findSandstormPreset(typeof parsed.preset === 'string' ? parsed.preset : 'Nuke Star Chain');
+  const presetDef = findSandstormPreset(typeof parsed.preset === 'string' ? parsed.preset : 'Beam');
   const identifier =
     typeof parsed.identifier === 'string' && parsed.identifier.trim()
       ? parsed.identifier.trim()
