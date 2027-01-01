@@ -20,6 +20,7 @@ interface VfxRightSidebarProps {
   vfxLibrary: Record<string, VfxProjectState>;
   onChangeState: (updater: (prev: VfxProjectState) => VfxProjectState) => void;
   onImportVfx: (loaded: VfxProjectState) => void;
+  onImportAnyJson?: (rawText: string, filename?: string) => string | null;
   onSaveVfxJson: () => void;
   onOpenJsonModal: () => void;
   isRecordingPreview: boolean;
@@ -37,6 +38,7 @@ export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = React.memo(({
   vfxLibrary,
   onChangeState,
   onImportVfx,
+  onImportAnyJson,
   onSaveVfxJson,
   onOpenJsonModal,
   isRecordingPreview,
@@ -64,6 +66,11 @@ export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = React.memo(({
     reader.onload = () => {
       try {
         const text = typeof reader.result === 'string' ? reader.result : '';
+        if (onImportAnyJson) {
+          const errMsg = onImportAnyJson(text, file.name);
+          if (errMsg) setImportError(errMsg);
+          return;
+        }
         const parsed = parseVfxJson(text, {
           library: vfxLibrary,
           fallbackFilename: file.name,
@@ -84,7 +91,7 @@ export const VfxRightSidebar: React.FC<VfxRightSidebarProps> = React.memo(({
       <input
         ref={vfxJsonInputRef}
         type="file"
-        accept=".json,.vfx.json,application/json"
+        accept=".json,.particle.json,.vfx.json,.sandstorm.json,application/json"
         className="hidden"
         aria-hidden="true"
         onChange={handleVfxUpload}

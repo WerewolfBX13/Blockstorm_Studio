@@ -311,7 +311,6 @@ function sanitizeTriggerNode(
     accentColor: typeof obj.accentColor === 'string' ? obj.accentColor : undefined,
     radialVelocity: typeof obj.radialVelocity === 'number' ? obj.radialVelocity : undefined,
     snapToGround: typeof obj.snapToGround === 'boolean' ? obj.snapToGround : undefined,
-    boundToCage: typeof obj.boundToCage === 'boolean' ? obj.boundToCage : undefined,
     children: obj.children ? sanitizeEvents(obj.children) : undefined,
   };
 }
@@ -351,6 +350,15 @@ function sanitizeEvents(raw: unknown): SandstormEventsConfig {
       spawnSource: rawAdv.spawnSource === 'particles' ? 'particles' : 'emitter',
     },
   };
+}
+
+function parseFiniteAxis(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const num = Number(value);
+    if (Number.isFinite(num)) return num;
+  }
+  return fallback;
 }
 
 export function parseSandstormModJson(rawText: string): SandstormProjectState {
@@ -396,7 +404,11 @@ export function parseSandstormModJson(rawText: string): SandstormProjectState {
     events: parsed.events ? sanitizeEvents(parsed.events) : createEmptySandstormEvents(),
     origin:
       Array.isArray(parsed.origin) && parsed.origin.length === 3
-        ? ([Number(parsed.origin[0]) || 0, Number(parsed.origin[1]) || 1.5, Number(parsed.origin[2]) || 0] as [number, number, number])
+        ? ([
+            parseFiniteAxis(parsed.origin[0], 0),
+            parseFiniteAxis(parsed.origin[1], 1.5),
+            parseFiniteAxis(parsed.origin[2], 0),
+          ] as [number, number, number])
         : [0, 1.5, 0],
     exportFormat: 'mod_json',
     showEmitterWireframe: true,

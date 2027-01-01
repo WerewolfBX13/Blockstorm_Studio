@@ -30,6 +30,7 @@ interface SandstormRightSidebarProps {
   state: SandstormProjectState;
   onChangeState: (updater: (prev: SandstormProjectState) => SandstormProjectState) => void;
   onImportSandstorm: (loaded: SandstormProjectState) => void;
+  onImportAnyJson?: (rawText: string, filename?: string) => string | null;
   onSaveJson: (format?: 'mod_json' | 'snowstorm') => void;
   onOpenJsonModal: () => void;
   isRecordingPreview: boolean;
@@ -55,6 +56,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
     state,
     onChangeState,
     onImportSandstorm,
+    onImportAnyJson,
     onSaveJson,
     onOpenJsonModal,
     isRecordingPreview,
@@ -105,6 +107,11 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
       reader.onload = () => {
         try {
           const text = typeof reader.result === 'string' ? reader.result : '';
+          if (onImportAnyJson) {
+            const errMsg = onImportAnyJson(text, file.name);
+            if (errMsg) setImportError(errMsg);
+            return;
+          }
           const parsed = parseSandstormModJson(text);
           onImportSandstorm(parsed);
         } catch (err) {
@@ -126,7 +133,7 @@ export const SandstormRightSidebar: React.FC<SandstormRightSidebarProps> = React
         <input
           ref={fileInputRef}
           type="file"
-          accept=".json,.sandstorm.json,application/json"
+          accept=".json,.particle.json,.vfx.json,.sandstorm.json,application/json"
           className="hidden"
           aria-hidden="true"
           onChange={handleUpload}

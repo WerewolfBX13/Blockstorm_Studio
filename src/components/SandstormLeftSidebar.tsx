@@ -44,9 +44,11 @@ interface SandstormLeftSidebarProps {
   state: SandstormProjectState;
   particleLibrary?: Record<string, ParticleProjectState>;
   vfxLibrary?: Record<string, VfxProjectState>;
+  sandstormLibrary?: Record<string, SandstormProjectState>;
   onChangeState: (updater: (prev: SandstormProjectState) => SandstormProjectState) => void;
   onRegisterLibraryParticle?: (cfg: ParticleProjectState) => void;
   onRegisterLibraryVfx?: (cfg: VfxProjectState) => void;
+  onRegisterLibrarySandstorm?: (cfg: SandstormProjectState) => void;
   recentEvents: string[];
   unlockParameters?: boolean;
 }
@@ -299,9 +301,11 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
     state,
     particleLibrary = {},
     vfxLibrary = {},
+    sandstormLibrary = {},
     onChangeState,
     onRegisterLibraryParticle,
     onRegisterLibraryVfx,
+    onRegisterLibrarySandstorm,
     recentEvents,
     unlockParameters = false,
   }) => {
@@ -317,6 +321,7 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
     const advanced = state.events.advanced ?? DEFAULT_SANDSTORM_ADVANCED_EVENTS;
     const importedParticleIds = Object.keys(particleLibrary);
     const importedVfxIds = Object.keys(vfxLibrary);
+    const importedSandstormIds = Object.keys(sandstormLibrary);
 
     const setEmitter = (patch: Partial<SandstormProjectState['emitter']>) =>
       onChangeState((p) => ({ ...p, emitter: { ...p.emitter, ...patch } }));
@@ -364,9 +369,6 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           inheritedVelocity: 0.2,
           scaleMultiplier: 1.0,
           particleCount: 18,
-          primaryColor: p.fluid.primaryColor,
-          secondaryColor: p.fluid.secondaryColor,
-          accentColor: p.fluid.accentColor,
           ...patch,
         };
         return {
@@ -414,9 +416,6 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
       inheritedVelocity: 0.2,
       scaleMultiplier: 1.0,
       particleCount: 18,
-      primaryColor: p.fluid.primaryColor,
-      secondaryColor: p.fluid.secondaryColor,
-      accentColor: p.fluid.accentColor,
       ...patch,
     });
 
@@ -512,8 +511,26 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           preset: val as SandstormCorePresetName,
           name: val,
           boundToCage: undefined,
+          primaryColor: undefined,
+          secondaryColor: undefined,
+          accentColor: undefined,
           importedIdentifier: undefined,
           importedConfig: undefined,
+        });
+      } else if (prefix === 'libss') {
+        const libCfg = sandstormLibrary[val];
+        upsertEventNode(kind, nodeId, action, {
+          enabled: true,
+          action,
+          sourceType: 'imported',
+          preset: libCfg?.preset || 'Sparkle',
+          boundToCage: undefined,
+          primaryColor: undefined,
+          secondaryColor: undefined,
+          accentColor: undefined,
+          importedIdentifier: val,
+          importedConfig: libCfg ?? undefined,
+          name: libCfg?.identifier.split(':').pop() || val,
         });
       } else if (prefix === 'vfx') {
         upsertEventNode(kind, nodeId, action, {
@@ -522,6 +539,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           sourceType: 'vfx',
           name: val,
           boundToCage: undefined,
+          primaryColor: undefined,
+          secondaryColor: undefined,
+          accentColor: undefined,
           importedIdentifier: undefined,
           importedConfig: undefined,
         });
@@ -532,6 +552,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           sourceType: 'particle',
           name: val,
           boundToCage: undefined,
+          primaryColor: undefined,
+          secondaryColor: undefined,
+          accentColor: undefined,
           importedIdentifier: undefined,
           importedConfig: undefined,
         });
@@ -542,6 +565,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           action,
           sourceType: 'vfx',
           boundToCage: undefined,
+          primaryColor: undefined,
+          secondaryColor: undefined,
+          accentColor: undefined,
           importedIdentifier: val,
           importedConfig: libCfg ?? undefined,
           name: libCfg?.identifier.split(':').pop() || val,
@@ -553,6 +579,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
           action,
           sourceType: 'particle',
           boundToCage: undefined,
+          primaryColor: undefined,
+          secondaryColor: undefined,
+          accentColor: undefined,
           importedIdentifier: val,
           importedConfig: libCfg ?? undefined,
           name: libCfg?.identifier.split(':').pop() || val,
@@ -618,12 +647,16 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
 
           if (isSandstorm) {
             const parsedSs = parseSandstormModJson(text);
+            onRegisterLibrarySandstorm?.(parsedSs);
             upsertEventNode(pending.kind, targetNodeId, slotAction, {
               enabled: true,
               action: slotAction,
               sourceType: 'imported',
               preset: parsedSs.preset,
               boundToCage: undefined,
+              primaryColor: undefined,
+              secondaryColor: undefined,
+              accentColor: undefined,
               importedIdentifier: parsedSs.identifier,
               importedConfig: parsedSs,
               name: parsedSs.identifier.split(':').pop() || parsedSs.preset,
@@ -638,6 +671,10 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               enabled: true,
               action: slotAction,
               sourceType: 'vfx',
+              boundToCage: undefined,
+              primaryColor: undefined,
+              secondaryColor: undefined,
+              accentColor: undefined,
               importedIdentifier: parsedVfx.identifier,
               importedConfig: parsedVfx,
               name: parsedVfx.identifier.split(':').pop() || parsedVfx.preset,
@@ -652,6 +689,10 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
               enabled: true,
               action: slotAction,
               sourceType: 'particle',
+              boundToCage: undefined,
+              primaryColor: undefined,
+              secondaryColor: undefined,
+              accentColor: undefined,
               importedIdentifier: parsedParticle.identifier,
               importedConfig: parsedParticle,
               name: parsedParticle.identifier.split(':').pop() || parsedParticle.flowPreset,
@@ -1968,8 +2009,6 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                   spawnNodes.length > 0
                     ? spawnNodes.map((n) => ({ nodeId: n.id, node: n }))
                     : [{ nodeId: `ss-slot-${kind}-spawn-0`, node: undefined }];
-                const lifeTriggerPoint =
-                  spawnNodes[0]?.triggerPoint ?? evolveNode?.triggerPoint ?? sfxNode?.triggerPoint ?? 0.5;
 
                 return (
                   <div
@@ -2052,6 +2091,25 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                           )}
                         </div>
                       )}
+                      {sfxNode?.enabled && kind === 'atLifetime' && (
+                        <div className="pl-2 pt-0.5">
+                          <AmberSliderRow
+                            id="ss-lifetime-trigger-pt-sfx"
+                            label="Trigger Point"
+                            guide="SFX Trigger Point | Percentage of parent particle lifetime when this SFX fires."
+                            value={Math.round((sfxNode.triggerPoint ?? 0.5) * 100)}
+                            min={5}
+                            max={95}
+                            step={5}
+                            unit="%"
+                            integer
+                            onChange={(pct) => {
+                              const tp = Math.max(0.05, Math.min(0.95, pct / 100));
+                              upsertSfxNode(kind, { triggerPoint: tp });
+                            }}
+                          />
+                        </div>
+                      )}
                     </div>
 
                     {/* Globalized Spawn VFX rows */}
@@ -2115,6 +2173,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                       preset: 'Sparkle',
                                       name: 'Sparkle',
                                       boundToCage: undefined,
+                                      primaryColor: undefined,
+                                      secondaryColor: undefined,
+                                      accentColor: undefined,
                                       importedIdentifier: undefined,
                                       importedConfig: undefined,
                                     })
@@ -2134,10 +2195,16 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                 }
                                 className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
                               >
-                                {(importedVfxIds.length > 0 ||
+                                {(importedSandstormIds.length > 0 ||
+                                  importedVfxIds.length > 0 ||
                                   importedParticleIds.length > 0 ||
                                   Boolean(node.importedIdentifier && node.importedConfig)) && (
                                   <optgroup label="Imported / Saved">
+                                    {importedSandstormIds.map((id) => (
+                                      <option key={`libss:${id}`} value={`libss:${id}`}>
+                                        [Sandstorm] {id}
+                                      </option>
+                                    ))}
                                     {Boolean(node.importedIdentifier && node.importedConfig) &&
                                       node.sourceType === 'vfx' &&
                                       !importedVfxIds.includes(node.importedIdentifier!) && (
@@ -2189,36 +2256,25 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                             )}
                           </div>
                         )}
-                        {node?.enabled &&
-                          node.action !== 'playSfx' &&
-                          node.sourceType !== 'particle' &&
-                          node.sourceType !== 'vfx' && (
-                            <div className="pl-2 flex items-center justify-between gap-2 pt-0.5">
-                              <span className="text-[10.5px] text-slate-400">
-                                Chain Bound To Cage
-                              </span>
-                              <AmberYesNoSwitch
-                                id={`ss-ev-${kind}-bound-${rowIdx}`}
-                                label={`${meta.label} Spawn VFX ${rowIdx + 1} Bound To Cage`}
-                                guide={`${meta.label} Chain Bound To Cage | Keeps only this chained Sandstorm inside its own cage, separate from the main Sandstorm.`}
-                                value={
-                                  node.boundToCage !== undefined
-                                    ? node.boundToCage
-                                    : Boolean(
-                                        (
-                                          node.importedConfig as
-                                            | { emitter?: { boundToCage?: boolean } }
-                                            | undefined
-                                        )?.emitter?.boundToCage
-                                      )
-                                }
-                                compact
-                                onChange={(v) =>
-                                  upsertEventNode(kind, nodeId, 'spawnParticle', { boundToCage: v })
-                                }
-                              />
-                            </div>
-                          )}
+                        {node?.enabled && kind === 'atLifetime' && (
+                          <div className="pl-2 pt-0.5">
+                            <AmberSliderRow
+                              id={`ss-lifetime-trigger-pt-spawn-${rowIdx}`}
+                              label="Trigger Point"
+                              guide={`Spawn ${rowIdx + 1} Trigger Point | Percentage of parent particle lifetime when this specific Spawn VFX row fires.`}
+                              value={Math.round((node.triggerPoint ?? 0.5) * 100)}
+                              min={5}
+                              max={95}
+                              step={5}
+                              unit="%"
+                              integer
+                              onChange={(pct) => {
+                                const tp = Math.max(0.05, Math.min(0.95, pct / 100));
+                                upsertEventNode(kind, nodeId, 'spawnParticle', { triggerPoint: tp });
+                              }}
+                            />
+                          </div>
+                        )}
                       </div>
                     ))}
 
@@ -2281,6 +2337,9 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                                     preset: 'Sparkle',
                                     name: 'Sparkle',
                                     boundToCage: undefined,
+                                    primaryColor: undefined,
+                                    secondaryColor: undefined,
+                                    accentColor: undefined,
                                     importedIdentifier: undefined,
                                     importedConfig: undefined,
                                   })
@@ -2300,10 +2359,16 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                               }
                               className="w-full px-1.5 py-0.5 text-[11px] bg-[#181c23] border border-white/10 rounded text-slate-200"
                             >
-                              {(importedVfxIds.length > 0 ||
+                              {(importedSandstormIds.length > 0 ||
+                                importedVfxIds.length > 0 ||
                                 importedParticleIds.length > 0 ||
                                 Boolean(evolveNode.importedIdentifier && evolveNode.importedConfig)) && (
                                 <optgroup label="Imported / Saved">
+                                  {importedSandstormIds.map((id) => (
+                                    <option key={`libss:${id}`} value={`libss:${id}`}>
+                                      [Sandstorm] {id}
+                                    </option>
+                                  ))}
                                   {Boolean(evolveNode.importedIdentifier && evolveNode.importedConfig) &&
                                     evolveNode.sourceType === 'vfx' &&
                                     !importedVfxIds.includes(evolveNode.importedIdentifier!) && (
@@ -2355,65 +2420,26 @@ export const SandstormLeftSidebar: React.FC<SandstormLeftSidebarProps> = React.m
                           )}
                         </div>
                       )}
-                      {evolveNode?.enabled &&
-                        evolveNode.sourceType !== 'particle' &&
-                        evolveNode.sourceType !== 'vfx' && (
-                          <div className="pl-2 flex items-center justify-between gap-2 pt-0.5">
-                            <span className="text-[10.5px] text-slate-400">
-                              Evolve Bound To Cage
-                            </span>
-                            <AmberYesNoSwitch
-                              id={`ss-ev-${kind}-evolve-bound`}
-                              label={`${meta.label} Evolve Bound To Cage`}
-                              guide={`${meta.label} Evolve Bound To Cage | Keeps only this evolved Sandstorm inside its own cage, separate from the main Sandstorm.`}
-                              value={
-                                evolveNode.boundToCage !== undefined
-                                  ? evolveNode.boundToCage
-                                  : Boolean(
-                                      (
-                                        evolveNode.importedConfig as
-                                          | { emitter?: { boundToCage?: boolean } }
-                                          | undefined
-                                      )?.emitter?.boundToCage
-                                    )
-                              }
-                              compact
-                              onChange={(v) =>
-                                upsertEventNode(kind, evolveNodeId, 'evolve', { boundToCage: v })
-                              }
-                            />
-                          </div>
-                        )}
+                      {evolveNode?.enabled && kind === 'atLifetime' && (
+                        <div className="pl-2 pt-0.5">
+                          <AmberSliderRow
+                            id="ss-lifetime-trigger-pt-evolve"
+                            label="Trigger Point"
+                            guide="Evolve Trigger Point | Percentage of parent particle lifetime when Evolve fires."
+                            value={Math.round((evolveNode.triggerPoint ?? 0.5) * 100)}
+                            min={5}
+                            max={95}
+                            step={5}
+                            unit="%"
+                            integer
+                            onChange={(pct) => {
+                              const tp = Math.max(0.05, Math.min(0.95, pct / 100));
+                              upsertEventNode(kind, evolveNodeId, 'evolve', { triggerPoint: tp });
+                            }}
+                          />
+                        </div>
+                      )}
                     </div>
-
-                    {kind === 'atLifetime' && (
-                      <div className="pt-1.5 border-t border-white/5">
-                        <AmberSliderRow
-                          id="ss-lifetime-trigger-pt"
-                          label="Trigger Point"
-                          guide="Trigger Point | Percentage of parent particle lifetime when At Lifetime events fire."
-                          value={Math.round(lifeTriggerPoint * 100)}
-                          min={5}
-                          max={95}
-                          step={5}
-                          unit="%"
-                          integer
-                          onChange={(pct) => {
-                            const tp = Math.max(0.05, Math.min(0.95, pct / 100));
-                            onChangeState((p) => ({
-                              ...p,
-                              events: {
-                                ...p.events,
-                                atLifetime: p.events.atLifetime.map((n) => ({
-                                  ...n,
-                                  triggerPoint: tp,
-                                })),
-                              },
-                            }));
-                          }}
-                        />
-                      </div>
-                    )}
                   </div>
                 );
               })}

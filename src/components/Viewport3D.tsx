@@ -41,9 +41,11 @@ import {
   renderBuiltinTextureCanvas,
 } from '../utils/proceduralTextures';
 import { EditorMode, VFX_PRESETS, VfxPresetName, VfxProjectState, VfxSpawnTarget } from '../types/vfx';
-import { SandstormProjectState } from '../types/sandstorm';
+import { SandstormCorePresetName, SandstormProjectState } from '../types/sandstorm';
 import {
+  applySandstormPreset,
   createDefaultCustomMesh,
+  createInitialSandstormState,
   getCustomMeshDirectionVector,
   updateCustomMeshHandleFree3D,
   updateCustomMeshRoot3D,
@@ -63,6 +65,7 @@ interface Viewport3DProps {
   sandstormState: SandstormProjectState;
   particleLibrary: Record<string, ParticleProjectState>;
   vfxLibrary: Record<string, VfxProjectState>;
+  sandstormLibrary?: Record<string, SandstormProjectState>;
   isCompactViewport?: boolean;
   isPortrait?: boolean;
   isRecordingPreview?: boolean;
@@ -366,6 +369,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   sandstormState,
   particleLibrary,
   vfxLibrary,
+  sandstormLibrary = {},
   isCompactViewport = false,
   isPortrait = false,
   isRecordingPreview = false,
@@ -385,6 +389,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   const sandstormStateRef = useRef(sandstormState);
   const libraryRef = useRef(particleLibrary);
   const vfxLibraryRef = useRef(vfxLibrary);
+  const sandstormLibraryRef = useRef(sandstormLibrary);
   const isRecordingPreviewRef = useRef(isRecordingPreview);
   const onChangeRef = useRef(onChangeState);
   const onChangeVfxRef = useRef(onChangeVfxState);
@@ -400,6 +405,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
   sandstormStateRef.current = sandstormState;
   libraryRef.current = particleLibrary;
   vfxLibraryRef.current = vfxLibrary;
+  sandstormLibraryRef.current = sandstormLibrary;
   isRecordingPreviewRef.current = isRecordingPreview;
   onChangeRef.current = onChangeState;
   onChangeVfxRef.current = onChangeVfxState;
@@ -1586,7 +1592,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           renderer.render(scene, defaultCamera);
         }
 
-        if (editorModeRef.current === 'sandstorm') {
+        if (sandstormController.hasMetaballParticles()) {
           sandstormController.renderLiquidOverlay(renderer, defaultCamera);
         }
 
@@ -1664,7 +1670,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
           } else {
             renderer.render(scene, cam);
           }
-          if (editorModeRef.current === 'sandstorm') {
+          if (sandstormController.hasMetaballParticles()) {
             sandstormController.renderLiquidOverlay(renderer, cam);
           }
         };
@@ -1746,7 +1752,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       // Step Blockstorm Shader VFX Controller when active
       // Shared chained VFX & Vanilla burst helpers (used by BOTH Blockstorm VFX and Sandstorm modes)
       const isSandstormMode = editorModeRef.current === 'sandstorm';
-      const allowChainedVfx = isVfxMode || isSandstormMode;
+      const allowChainedVfx = true;
 
       const playVfxSfx = (trigger: { playSfx: { enabled: boolean; presetId: string; dataUrl: string | null } }) => {
         if (curVfx.muted || !trigger.playSfx.enabled) return;
@@ -1849,6 +1855,38 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         slot.ctrl.rootGroup.visible = true;
       };
 
+      const spawnChainedSandstorm = (
+        slotKey: string,
+        rawCfgOrId: {
+          presetName?: string;
+          importedIdentifier?: string;
+          importedConfig?: unknown;
+        },
+        sx: number,
+        sy: number,
+        sz: number,
+        isBurst?: boolean
+      ) => {
+        const candidateCfg = rawCfgOrId.importedConfig as SandstormProjectState | undefined;
+        let resolved: SandstormProjectState | undefined;
+        if (candidateCfg && typeof candidateCfg === 'object' && candidateCfg.emitter && candidateCfg.fluid) {
+          resolved = candidateCfg;
+        } else if (rawCfgOrId.importedIdentifier && sandstormLibraryRef.current[rawCfgOrId.importedIdentifier]) {
+          resolved = sandstormLibraryRef.current[rawCfgOrId.importedIdentifier];
+        } else if (rawCfgOrId.presetName && sandstormLibraryRef.current[rawCfgOrId.presetName]) {
+          resolved = sandstormLibraryRef.current[rawCfgOrId.presetName];
+        } else {
+          resolved = applySandstormPreset(
+            createInitialSandstormState(),
+            (rawCfgOrId.presetName || 'Sparkle') as SandstormCorePresetName
+          );
+        }
+        if (!resolved) return;
+        sandstormController.sim.spawnExternalSandstorm(resolved, [sx, sy, sz], slotKey, {
+          isBurst: Boolean(isBurst),
+        });
+      };
+
       const triggerVfxExtraSpawns = (
         ownerTag: string,
         depth: number,
@@ -1874,6 +1912,19 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
               burstCount,
               undefined,
               libraryRef.current
+            );
+          } else if (item.kind === 'sandstorm') {
+            spawnChainedSandstorm(
+              `${ownerTag}:extra-ss:${item.id || idx}`,
+              {
+                presetName: item.presetName,
+                importedIdentifier: item.importedIdentifier,
+                importedConfig: item.hybridConfig ?? item.importedConfig,
+              },
+              sx,
+              sy,
+              sz,
+              isImpact
             );
           } else {
             spawnChainedVfx(
@@ -2124,9 +2175,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         }
       }
 
-      // Step Sandstorm Liquid Metaballs Controller when active
+      // Step Sandstorm Liquid Metaballs Controller when active or when hybrid Sandstorm chains/particles are alive
       let currentSandstormCount = 0;
-      if (isSandstormMode) {
+      const shouldStepSandstorm =
+        isSandstormMode ||
+        sandstormController.sim.particles.length > 0 ||
+        sandstormController.sim.activeChains.length > 0;
+      if (shouldStepSandstorm) {
         const curSS = sandstormStateRef.current;
         const ssColliders = getCollidersForState(cur);
         const ssSceneColliders = {
@@ -2224,10 +2279,11 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                 );
               }
             },
-            ssSceneColliders
+            ssSceneColliders,
+            { emitRoot: isSandstormMode }
           );
         }
-        if (!transformControls.dragging) {
+        if (isSandstormMode && !transformControls.dragging) {
           locatorGroup.position.set(curSS.origin[0], curSS.origin[1], curSS.origin[2]);
         }
       } else {
@@ -2364,6 +2420,45 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
                   soundSynth.playBuiltin('pop');
                 }
               }
+            }
+          },
+          onSpawnHybrid: (kind, ref, x, y, z, depth, isBurst) => {
+            if (kind === 'vfx') {
+              const candidatePreset = VFX_PRESETS.includes(ref.name as VfxPresetName)
+                ? (ref.name as VfxPresetName)
+                : undefined;
+              const vfxCfg =
+                (ref.hybridConfig as VfxProjectState | undefined) ||
+                (ref.importedIdentifier ? vfxLibraryRef.current[ref.importedIdentifier] : undefined) ||
+                (candidatePreset ? applyVfxPreset(createInitialVfxState(), candidatePreset) : undefined);
+              spawnChainedVfx(
+                `pt:vfx:${ref.importedIdentifier || ref.name}`,
+                depth,
+                x,
+                y,
+                z,
+                {
+                  enabled: true,
+                  presetName: vfxCfg?.preset || candidatePreset || 'Water Splash',
+                  sourceType: vfxCfg ? 'imported' : 'builtin',
+                  importedIdentifier: ref.importedIdentifier || vfxCfg?.identifier,
+                  importedConfig: vfxCfg,
+                },
+                Boolean(isBurst)
+              );
+            } else if (kind === 'sandstorm') {
+              spawnChainedSandstorm(
+                `pt:ss:${ref.importedIdentifier || ref.name}`,
+                {
+                  presetName: ref.name,
+                  importedIdentifier: ref.importedIdentifier,
+                  importedConfig: ref.hybridConfig,
+                },
+                x,
+                y,
+                z,
+                Boolean(isBurst)
+              );
             }
           },
         },

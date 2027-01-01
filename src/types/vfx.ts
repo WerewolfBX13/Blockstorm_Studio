@@ -413,12 +413,13 @@ export interface VfxSpawnTarget {
 
 export interface VfxExtraSpawnTarget {
   id: string;
-  kind: 'vfx' | 'particle';
+  kind: 'vfx' | 'particle' | 'sandstorm';
   enabled: boolean;
   presetName: string;
   sourceType?: 'builtin' | 'imported';
   importedIdentifier?: string;
   importedConfig?: VfxProjectState | ParticleProjectState;
+  hybridConfig?: unknown;
 }
 
 export interface VfxEventTrigger {

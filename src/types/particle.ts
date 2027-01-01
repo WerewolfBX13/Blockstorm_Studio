@@ -195,10 +195,12 @@ export interface EventImportRef {
   enabled: boolean;
   name: string;
   sourceType: 'builtin' | 'imported';
+  targetKind?: 'particle' | 'vfx' | 'sandstorm';
   dataUrl?: string;
   presetRef?: FlowPresetName;
   importedIdentifier?: string;
   importedConfig?: ParticleProjectState;
+  hybridConfig?: unknown;
 }
 
 export interface ParticleEventsConfig {

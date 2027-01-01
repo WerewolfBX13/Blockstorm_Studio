@@ -132,6 +132,15 @@ export interface SimulationCallbacks {
     sourceConfig?: ParticleProjectState
   ) => void;
   onDeath?: (x?: number, y?: number, z?: number, sourceConfig?: ParticleProjectState) => void;
+  onSpawnHybrid?: (
+    kind: 'vfx' | 'sandstorm',
+    ref: EventImportRef,
+    x: number,
+    y: number,
+    z: number,
+    depth: number,
+    isBurst?: boolean
+  ) => void;
 }
 
 export const DEFAULT_BLOCK_COLLIDERS: ColliderBox[] = [
@@ -1034,6 +1043,15 @@ export class ParticleSimulationEngine {
   ) {
     if (depth > MAX_CHAIN_DEPTH || this.particles.length >= MAX_SIM_PARTICLES) return;
 
+    if (
+      eventRef &&
+      typeof eventRef === 'object' &&
+      (eventRef.targetKind === 'vfx' || eventRef.targetKind === 'sandstorm')
+    ) {
+      callbacks?.onSpawnHybrid?.(eventRef.targetKind, eventRef, x, y, z, depth, true);
+      return;
+    }
+
     let childConfig: ParticleProjectState;
     if (eventRef && typeof eventRef === 'object') {
       childConfig = resolveEventChildConfig(
@@ -1145,6 +1163,23 @@ export class ParticleSimulationEngine {
   ) {
     const depth = options?.depth ?? 1;
     if (depth > MAX_CHAIN_DEPTH || this.particles.length >= MAX_SIM_PARTICLES) return;
+
+    if (
+      eventRef &&
+      typeof eventRef === 'object' &&
+      (eventRef.targetKind === 'vfx' || eventRef.targetKind === 'sandstorm')
+    ) {
+      callbacks?.onSpawnHybrid?.(
+        eventRef.targetKind,
+        eventRef,
+        anchorX,
+        anchorY,
+        anchorZ,
+        depth,
+        false
+      );
+      return;
+    }
 
     const childConfig =
       eventRef && typeof eventRef === 'object'
@@ -1551,7 +1586,12 @@ export class ParticleSimulationEngine {
             );
           }
           if (cfg.events.atLifetime.evolve.enabled) {
-            this.evolveParticleInPlace(p, cfg.events.atLifetime.evolve, library);
+            const evRef = cfg.events.atLifetime.evolve;
+            if (evRef.targetKind === 'vfx' || evRef.targetKind === 'sandstorm') {
+              callbacks?.onSpawnHybrid?.(evRef.targetKind, evRef, p.x, p.y, p.z, p.depth + 1, true);
+              continue;
+            }
+            this.evolveParticleInPlace(p, evRef, library);
           }
         }
       }
@@ -1800,7 +1840,12 @@ export class ParticleSimulationEngine {
             }
             if (activeCfg.events.atCollision.evolve.enabled && !p.evolvedFromCollision) {
               p.evolvedFromCollision = true;
-              this.evolveParticleInPlace(p, activeCfg.events.atCollision.evolve, library);
+              const evRef = activeCfg.events.atCollision.evolve;
+              if (evRef.targetKind === 'vfx' || evRef.targetKind === 'sandstorm') {
+                callbacks?.onSpawnHybrid?.(evRef.targetKind, evRef, p.x, p.y, p.z, p.depth + 1, true);
+                continue;
+              }
+              this.evolveParticleInPlace(p, evRef, library);
             }
           }
         }

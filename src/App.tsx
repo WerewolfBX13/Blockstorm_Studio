@@ -31,7 +31,11 @@ import {
 import {
   generateSandstormModJson,
   generateSandstormSnowstormJson,
+  parseSandstormModJson,
 } from './engine/sandstormExport';
+import { parseSnowstormJson } from './engine/snowstormImport';
+import { parseVfxJson } from './engine/vfxImport';
+import { detectImportEditorMode, getEditorModeDisplayName } from './utils/jsonImportDetect';
 import { generateVfxJson } from './engine/vfxExport';
 import { TopBar } from './components/TopBar';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -106,6 +110,9 @@ export default function App() {
     Record<string, ParticleProjectState>
   >({});
   const [vfxLibrary, setVfxLibrary] = useState<Record<string, VfxProjectState>>({});
+  const [sandstormLibrary, setSandstormLibrary] = useState<
+    Record<string, SandstormProjectState>
+  >({});
   const [modalState, setModalState] = useState<{
     open: boolean;
     mode: 'json' | 'compatibility';
@@ -251,6 +258,14 @@ export default function App() {
     });
   }, []);
 
+  const registerLibrarySandstorm = useCallback((cfg: SandstormProjectState) => {
+    if (!cfg.identifier) return;
+    setSandstormLibrary((prev) => ({
+      ...prev,
+      [cfg.identifier]: cfg,
+    }));
+  }, []);
+
   const handleEventTriggered = useCallback((msg: string) => {
     setRecentEvents((prev) => {
       if (prev[0] === msg) return prev;
@@ -327,10 +342,77 @@ export default function App() {
   const handleImportSandstorm = useCallback(
     (loaded: SandstormProjectState) => {
       setSandstormState(loaded);
+      registerLibrarySandstorm(loaded);
       setRecentSandstormEvents([]);
       showBanner(`Loaded ${loaded.identifier}`);
     },
-    [showBanner]
+    [registerLibrarySandstorm, showBanner]
+  );
+
+  const handleSmartImportJson = useCallback(
+    (rawText: string, filename?: string): string | null => {
+      try {
+        const detected = detectImportEditorMode(rawText, filename);
+        if (!detected) {
+          return 'Unrecognized JSON format. Expected a .particle.json, .vfx.json, or .sandstorm.json file.';
+        }
+        const switched = detected !== editorMode;
+        if (detected === 'sandstorm') {
+          const parsed = parseSandstormModJson(rawText);
+          setSandstormState(parsed);
+          registerLibrarySandstorm(parsed);
+          setRecentSandstormEvents([]);
+          setEditorMode('sandstorm');
+          showBanner(
+            switched
+              ? `Switched to ${getEditorModeDisplayName('sandstorm')} — loaded ${parsed.identifier}`
+              : `Loaded ${parsed.identifier}`
+          );
+          return null;
+        }
+        if (detected === 'blockstorm_vfx') {
+          const parsed = parseVfxJson(rawText, {
+            fallbackFilename: filename,
+            library: vfxLibrary,
+          });
+          setVfxState(parsed);
+          registerLibraryVfx(parsed);
+          setRecentVfxEvents([]);
+          setEditorMode('blockstorm_vfx');
+          showBanner(
+            switched
+              ? `Switched to ${getEditorModeDisplayName('blockstorm_vfx')} — loaded ${parsed.identifier}`
+              : `Loaded ${parsed.identifier}`
+          );
+          return null;
+        }
+        const parsed = parseSnowstormJson(rawText, {
+          fallbackFilename: filename,
+          library: particleLibrary,
+        });
+        setState(parsed);
+        registerLibraryParticle(parsed);
+        setRecentEvents([]);
+        setEditorMode('vanilla');
+        showBanner(
+          switched
+            ? `Switched to ${getEditorModeDisplayName('vanilla')} — loaded ${parsed.identifier}`
+            : `Loaded ${parsed.identifier}`
+        );
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Failed to parse JSON file.';
+      }
+    },
+    [
+      editorMode,
+      particleLibrary,
+      vfxLibrary,
+      registerLibraryParticle,
+      registerLibraryVfx,
+      registerLibrarySandstorm,
+      showBanner,
+    ]
   );
 
   const handleDownloadSandstorm = useCallback(
@@ -508,9 +590,11 @@ export default function App() {
       state={vfxState}
       particleLibrary={particleLibrary}
       vfxLibrary={vfxLibrary}
+      sandstormLibrary={sandstormLibrary}
       onChangeState={setVfxState}
       onRegisterLibraryParticle={registerLibraryParticle}
       onRegisterLibraryVfx={registerLibraryVfx}
+      onRegisterLibrarySandstorm={registerLibrarySandstorm}
       recentEvents={recentVfxEvents}
       unlockParameters={globalSettings.unlockParameters}
     />
@@ -519,9 +603,11 @@ export default function App() {
       state={sandstormState}
       particleLibrary={particleLibrary}
       vfxLibrary={vfxLibrary}
+      sandstormLibrary={sandstormLibrary}
       onChangeState={setSandstormState}
       onRegisterLibraryParticle={registerLibraryParticle}
       onRegisterLibraryVfx={registerLibraryVfx}
+      onRegisterLibrarySandstorm={registerLibrarySandstorm}
       recentEvents={recentSandstormEvents}
       unlockParameters={globalSettings.unlockParameters}
     />
@@ -529,8 +615,12 @@ export default function App() {
     <LeftSidebar
       state={state}
       particleLibrary={particleLibrary}
+      vfxLibrary={vfxLibrary}
+      sandstormLibrary={sandstormLibrary}
       onChangeState={setState}
       onRegisterLibraryParticle={registerLibraryParticle}
+      onRegisterLibraryVfx={registerLibraryVfx}
+      onRegisterLibrarySandstorm={registerLibrarySandstorm}
       recentEvents={recentEvents}
       unlockParameters={globalSettings.unlockParameters}
       onToggleUnlockParameters={(next) =>
@@ -545,6 +635,7 @@ export default function App() {
       vfxLibrary={vfxLibrary}
       onChangeState={setVfxState}
       onImportVfx={handleImportVfx}
+      onImportAnyJson={handleSmartImportJson}
       onSaveVfxJson={handleDownloadJson}
       onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
       isRecordingPreview={isRecordingPreview}
@@ -561,6 +652,7 @@ export default function App() {
       state={sandstormState}
       onChangeState={setSandstormState}
       onImportSandstorm={handleImportSandstorm}
+      onImportAnyJson={handleSmartImportJson}
       onSaveJson={handleDownloadSandstorm}
       onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
       isRecordingPreview={isRecordingPreview}
@@ -578,6 +670,7 @@ export default function App() {
       particleLibrary={particleLibrary}
       onChangeState={setState}
       onImportParticle={handleImportParticle}
+      onImportAnyJson={handleSmartImportJson}
       onSaveJson={handleDownloadJson}
       onOpenJsonModal={() => setModalState({ open: true, mode: 'json' })}
       isRecordingPreview={isRecordingPreview}
@@ -720,6 +813,7 @@ export default function App() {
           sandstormState={sandstormState}
           particleLibrary={particleLibrary}
           vfxLibrary={vfxLibrary}
+          sandstormLibrary={sandstormLibrary}
           isCompactViewport={layout.isCompactHeight}
           isPortrait={layout.mode === 'portrait'}
           isRecordingPreview={isRecordingPreview}

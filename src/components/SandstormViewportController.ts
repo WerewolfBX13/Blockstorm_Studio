@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TextureSettings } from '../types/particle';
 import {
   SandstormEmitterShape,
   SandstormProjectState,
@@ -6,6 +7,7 @@ import {
   SandstormTriggerNode,
 } from '../types/sandstorm';
 import {
+  SandstormParticle,
   SandstormSceneColliders,
   SandstormSimulationEngine,
 } from '../engine/sandstormKinematics';
@@ -205,7 +207,23 @@ export class SandstormViewportController {
 
   private fieldMesh: THREE.InstancedMesh;
   private depthMesh: THREE.InstancedMesh;
-  private spriteMesh: THREE.InstancedMesh;
+  private spriteLayers = new Map<
+    string,
+    {
+      key: string;
+      mesh: THREE.InstancedMesh;
+      mat: THREE.ShaderMaterial;
+      colorAttr: THREE.InstancedBufferAttribute;
+      alphaAttr: THREE.InstancedBufferAttribute;
+      uvAttr: THREE.InstancedBufferAttribute;
+      rotAttr: THREE.InstancedBufferAttribute;
+      capacity: number;
+      texture: THREE.Texture | null;
+      textureSig: string;
+      lastUsedFrame: number;
+    }
+  >();
+  private frameCounter = 0;
   private readonly debrisMesh: THREE.InstancedMesh;
   private readonly mainSceneRef: THREE.Scene;
   private particleCapacity = INITIAL_SANDSTORM_INSTANCES;
@@ -215,16 +233,10 @@ export class SandstormViewportController {
   private fieldRadiusAttr: THREE.InstancedBufferAttribute;
   private depthRadiusAttr: THREE.InstancedBufferAttribute;
 
-  private spriteColorAttr: THREE.InstancedBufferAttribute;
-  private spriteAlphaAttr: THREE.InstancedBufferAttribute;
-  private spriteUvAttr: THREE.InstancedBufferAttribute;
-  private spriteRotAttr: THREE.InstancedBufferAttribute;
-
   private readonly fieldMat: THREE.ShaderMaterial;
   private readonly depthMat: THREE.ShaderMaterial;
   private readonly blurMat: THREE.ShaderMaterial;
   private readonly compositeMat: THREE.ShaderMaterial;
-  private readonly spriteMat: THREE.ShaderMaterial;
   private readonly debrisMat: THREE.MeshStandardMaterial;
 
   private readonly blurScene = new THREE.Scene();
@@ -313,15 +325,12 @@ export class SandstormViewportController {
   private lastCustomMeshSig = '';
 
   private readonly texLoader = new THREE.TextureLoader();
-  private activeTexSig = '';
-  private activeTexture: THREE.Texture | null = null;
   private fallbackTexture: THREE.DataTexture;
 
   private targetW = 1;
   private targetH = 1;
   private readonly isSoftwareGl: boolean;
   private elapsed = 0;
-  private activeMeshMode: 'metaball' | 'sprite' = 'metaball';
 
   constructor(mainScene: THREE.Scene, isSoftwareGl: boolean) {
     this.mainSceneRef = mainScene;
@@ -405,53 +414,7 @@ export class SandstormViewportController {
     this.depthRadiusAttr.setUsage(THREE.DynamicDrawUsage);
     depthGeo.setAttribute('aRadius', this.depthRadiusAttr);
 
-    // Instanced sprite buffers (for Particle Mesh = Sprite)
-    const spriteGeo = this.quadGeo.clone();
-    this.spriteColorAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(initialCap * 3),
-      3
-    );
-    this.spriteColorAttr.setUsage(THREE.DynamicDrawUsage);
-    spriteGeo.setAttribute('aColor', this.spriteColorAttr);
-
-    this.spriteAlphaAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(initialCap),
-      1
-    );
-    this.spriteAlphaAttr.setUsage(THREE.DynamicDrawUsage);
-    spriteGeo.setAttribute('aAlpha', this.spriteAlphaAttr);
-
-    this.spriteUvAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(initialCap * 4),
-      4
-    );
-    this.spriteUvAttr.setUsage(THREE.DynamicDrawUsage);
-    spriteGeo.setAttribute('aUvRect', this.spriteUvAttr);
-
-    this.spriteRotAttr = new THREE.InstancedBufferAttribute(
-      new Float32Array(initialCap),
-      1
-    );
-    this.spriteRotAttr.setUsage(THREE.DynamicDrawUsage);
-    spriteGeo.setAttribute('aRotation', this.spriteRotAttr);
-
-    this.spriteMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uMap: { value: this.fallbackTexture },
-        uNoTint: { value: 0 },
-      },
-      vertexShader: SPRITE_VERT,
-      fragmentShader: SPRITE_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
-    this.spriteMesh = new THREE.InstancedMesh(spriteGeo, this.spriteMat, initialCap);
-    this.spriteMesh.frustumCulled = false;
-    this.spriteMesh.count = 0;
-    this.spriteMesh.visible = false;
-    mainScene.add(this.spriteMesh);
+    // Multi-layer sprite meshes are lazily created per unique texture/blendMode signature.
 
     this.debrisMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -539,24 +502,126 @@ export class SandstormViewportController {
     this.overlayScene.add(this.compositeQuad);
   }
 
-  private syncSpriteTexture(state: SandstormProjectState) {
-    const tex = state.texture;
-    const sig =
+  private getSpriteTexSignature(tex: TextureSettings): string {
+    const base =
       tex.mode === 'flipbook'
-        ? `fb:${tex.flipbook.presetId || ''}:${tex.flipbook.dataUrl?.slice(0, 48) || ''}`
+        ? `fb:${tex.flipbook.presetId || ''}:${tex.flipbook.columns}x${tex.flipbook.rows}:${tex.flipbook.dataUrl?.slice(0, 48) || ''}`
         : tex.mode === 'spritesheet'
           ? `ss:${tex.spritesheet.columns}x${tex.spritesheet.rows}:${tex.spritesheet.dataUrl?.slice(0, 48) || ''}`
           : `s:${tex.presetId}:${tex.customDataUrl?.slice(0, 48) || ''}`;
+    return `${base}|${tex.blendMode}|${tex.noTint ? 1 : 0}`;
+  }
 
-    this.spriteMat.uniforms.uNoTint.value = tex.noTint ? 1 : 0;
-    const nextBlend = tex.blendMode === 'add' ? THREE.AdditiveBlending : THREE.NormalBlending;
-    if (this.spriteMat.blending !== nextBlend) {
-      this.spriteMat.blending = nextBlend;
-      this.spriteMat.needsUpdate = true;
+  private getOrCreateSpriteLayer(tex: TextureSettings, neededCount: number) {
+    const key = this.getSpriteTexSignature(tex);
+    let layer = this.spriteLayers.get(key);
+    if (layer) {
+      layer.lastUsedFrame = this.frameCounter;
+      if (neededCount > layer.capacity) {
+        let nextCap = layer.capacity;
+        while (nextCap < neededCount && nextCap < MAX_SANDSTORM_INSTANCES) {
+          nextCap = Math.min(MAX_SANDSTORM_INSTANCES, nextCap * 2);
+        }
+        if (nextCap > layer.capacity) {
+          this.mainSceneRef.remove(layer.mesh);
+          layer.mesh.geometry.dispose();
+          const geo = this.quadGeo.clone();
+          const colorAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap * 3), 3);
+          colorAttr.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aColor', colorAttr);
+          const alphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap), 1);
+          alphaAttr.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aAlpha', alphaAttr);
+          const uvAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap * 4), 4);
+          uvAttr.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aUvRect', uvAttr);
+          const rotAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap), 1);
+          rotAttr.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aRotation', rotAttr);
+          const mesh = new THREE.InstancedMesh(geo, layer.mat, nextCap);
+          mesh.frustumCulled = false;
+          mesh.count = 0;
+          mesh.visible = false;
+          this.mainSceneRef.add(mesh);
+          layer.mesh = mesh;
+          layer.colorAttr = colorAttr;
+          layer.alphaAttr = alphaAttr;
+          layer.uvAttr = uvAttr;
+          layer.rotAttr = rotAttr;
+          layer.capacity = nextCap;
+        }
+      }
+      return layer;
     }
 
-    if (sig === this.activeTexSig) return;
-    this.activeTexSig = sig;
+    // Evict oldest unused layer if cache grows past 10 layers
+    if (this.spriteLayers.size >= 10) {
+      let oldestKey: string | null = null;
+      let oldestFrame = Infinity;
+      for (const [k, l] of this.spriteLayers.entries()) {
+        if (l.lastUsedFrame < this.frameCounter && l.lastUsedFrame < oldestFrame) {
+          oldestFrame = l.lastUsedFrame;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) {
+        const old = this.spriteLayers.get(oldestKey)!;
+        this.mainSceneRef.remove(old.mesh);
+        old.mesh.geometry.dispose();
+        old.mat.dispose();
+        if (old.texture && old.texture !== this.fallbackTexture) {
+          old.texture.dispose();
+        }
+        this.spriteLayers.delete(oldestKey);
+      }
+    }
+
+    const cap = Math.min(MAX_SANDSTORM_INSTANCES, Math.max(512, neededCount * 2));
+    const geo = this.quadGeo.clone();
+    const colorAttr = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    colorAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aColor', colorAttr);
+    const alphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
+    alphaAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aAlpha', alphaAttr);
+    const uvAttr = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+    uvAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aUvRect', uvAttr);
+    const rotAttr = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
+    rotAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aRotation', rotAttr);
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: this.fallbackTexture },
+        uNoTint: { value: tex.noTint ? 1 : 0 },
+      },
+      vertexShader: SPRITE_VERT,
+      fragmentShader: SPRITE_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: tex.blendMode === 'add' ? THREE.AdditiveBlending : THREE.NormalBlending,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, cap);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.visible = false;
+    this.mainSceneRef.add(mesh);
+
+    layer = {
+      key,
+      mesh,
+      mat,
+      colorAttr,
+      alphaAttr,
+      uvAttr,
+      rotAttr,
+      capacity: cap,
+      texture: null,
+      textureSig: key,
+      lastUsedFrame: this.frameCounter,
+    };
+    this.spriteLayers.set(key, layer);
 
     let url = '';
     if (tex.mode === 'flipbook') {
@@ -571,17 +636,28 @@ export class SandstormViewportController {
       url = tex.customDataUrl || getTexturePreviewDataUrl(tex.presetId);
     }
 
+    const targetLayer = layer;
     this.texLoader.load(url, (loaded) => {
+      if (!this.spriteLayers.has(key)) {
+        loaded.dispose();
+        return;
+      }
       loaded.magFilter = THREE.NearestFilter;
       loaded.minFilter = THREE.NearestFilter;
       loaded.generateMipmaps = false;
       loaded.needsUpdate = true;
-      if (this.activeTexture && this.activeTexture !== this.fallbackTexture) {
-        this.activeTexture.dispose();
+      if (targetLayer.texture && targetLayer.texture !== this.fallbackTexture) {
+        targetLayer.texture.dispose();
       }
-      this.activeTexture = loaded;
-      this.spriteMat.uniforms.uMap.value = loaded;
+      targetLayer.texture = loaded;
+      targetLayer.mat.uniforms.uMap.value = loaded;
     });
+
+    return layer;
+  }
+
+  hasMetaballParticles(): boolean {
+    return this.fieldMesh.count > 0;
   }
 
   resize(width: number, height: number) {
@@ -638,28 +714,6 @@ export class SandstormViewportController {
     this.depthMesh.count = 0;
     this.depthMesh.visible = false;
     this.metaballScene.add(this.depthMesh);
-
-    // Rebuild sprite mesh
-    this.mainSceneRef.remove(this.spriteMesh);
-    this.spriteMesh.geometry.dispose();
-    const spriteGeo = this.quadGeo.clone();
-    this.spriteColorAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap * 3), 3);
-    this.spriteColorAttr.setUsage(THREE.DynamicDrawUsage);
-    spriteGeo.setAttribute('aColor', this.spriteColorAttr);
-    this.spriteAlphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap), 1);
-    this.spriteAlphaAttr.setUsage(THREE.DynamicDrawUsage);
-    spriteGeo.setAttribute('aAlpha', this.spriteAlphaAttr);
-    this.spriteUvAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap * 4), 4);
-    this.spriteUvAttr.setUsage(THREE.DynamicDrawUsage);
-    spriteGeo.setAttribute('aUvRect', this.spriteUvAttr);
-    this.spriteRotAttr = new THREE.InstancedBufferAttribute(new Float32Array(nextCap), 1);
-    this.spriteRotAttr.setUsage(THREE.DynamicDrawUsage);
-    spriteGeo.setAttribute('aRotation', this.spriteRotAttr);
-    this.spriteMesh = new THREE.InstancedMesh(spriteGeo, this.spriteMat, nextCap);
-    this.spriteMesh.frustumCulled = false;
-    this.spriteMesh.count = 0;
-    this.spriteMesh.visible = this.activeMeshMode === 'sprite';
-    this.mainSceneRef.add(this.spriteMesh);
   }
 
   getCustomMeshTailHandle(): THREE.Mesh | null {
@@ -888,12 +942,14 @@ export class SandstormViewportController {
       node: SandstormTriggerNode,
       worldPos?: [number, number, number]
     ) => void,
-    sceneColliders?: SandstormSceneColliders
+    sceneColliders?: SandstormSceneColliders,
+    options?: { emitRoot?: boolean }
   ): number {
+    this.frameCounter += 1;
     this.elapsed += dt;
-    this.sim.step(dt, state, isPlaying, playbackMode, { onTrigger }, sceneColliders);
-    this.syncWireframe(state, true);
-    this.activeMeshMode = state.particleMesh;
+    const emitRoot = options?.emitRoot ?? true;
+    this.sim.step(dt, state, isPlaying, playbackMode, { onTrigger }, sceneColliders, { emitRoot });
+    this.syncWireframe(state, emitRoot);
 
     const list = this.sim.particles;
     if (list.length > this.particleCapacity && this.particleCapacity < MAX_SANDSTORM_INSTANCES) {
@@ -903,34 +959,95 @@ export class SandstormViewportController {
       }
       this.growParticleBuffers(nextCap);
     }
-    const count = Math.min(list.length, this.particleCapacity);
+
+    const totalCount = Math.min(list.length, MAX_SANDSTORM_INSTANCES);
     const radiusMult = Math.max(0.25, state.fluid.metaballRadius * 1.45);
+    const spriteBuckets = new Map<string, { tex: TextureSettings; items: SandstormParticle[] }>();
+    let metaballCount = 0;
 
-    if (state.particleMesh === 'sprite') {
-      this.syncSpriteTexture(state);
-      this.fieldMesh.count = 0;
-      this.depthMesh.count = 0;
-      this.spriteMesh.visible = true;
-      this.spriteMesh.count = count;
+    for (let i = 0; i < totalCount; i++) {
+      const p = list[i];
+      if (p.particleMesh === 'sprite') {
+        const tex = p.texture || state.texture;
+        const key = this.getSpriteTexSignature(tex);
+        let bucket = spriteBuckets.get(key);
+        if (!bucket) {
+          bucket = { tex, items: [] };
+          spriteBuckets.set(key, bucket);
+        }
+        bucket.items.push(p);
+      } else if (metaballCount < this.particleCapacity) {
+        _pos.set(p.x, p.y, p.z);
+        _scale.set(1, 1, 1);
+        _quat.identity();
+        _mat4.compose(_pos, _quat, _scale);
+        this.fieldMesh.setMatrixAt(metaballCount, _mat4);
+        this.depthMesh.setMatrixAt(metaballCount, _mat4);
 
-      const tex = state.texture;
-      const cols = tex.mode === 'flipbook' ? Math.max(1, tex.flipbook.columns) : tex.mode === 'spritesheet' ? Math.max(1, tex.spritesheet.columns) : 1;
-      const rows = tex.mode === 'flipbook' ? Math.max(1, tex.flipbook.rows) : tex.mode === 'spritesheet' ? Math.max(1, tex.spritesheet.rows) : 1;
+        const rad = Math.max(0.08, p.size * radiusMult);
+        this.fieldRadiusAttr.setX(metaballCount, rad);
+        this.depthRadiusAttr.setX(metaballCount, rad);
+
+        _color.set(p.color);
+        this.fieldColorAttr.setXYZ(metaballCount, _color.r, _color.g, _color.b);
+        this.fieldAlphaAttr.setX(metaballCount, p.alpha);
+        metaballCount += 1;
+      }
+    }
+
+    this.fieldMesh.count = metaballCount;
+    this.depthMesh.count = metaballCount;
+    if (metaballCount > 0) {
+      this.fieldMesh.instanceMatrix.needsUpdate = true;
+      this.depthMesh.instanceMatrix.needsUpdate = true;
+      this.fieldRadiusAttr.needsUpdate = true;
+      this.depthRadiusAttr.needsUpdate = true;
+      this.fieldColorAttr.needsUpdate = true;
+      this.fieldAlphaAttr.needsUpdate = true;
+    }
+
+    // Hide all sprite layers first, then populate active buckets with each particle's own texture.
+    for (const layer of this.spriteLayers.values()) {
+      layer.mesh.visible = false;
+      layer.mesh.count = 0;
+    }
+
+    for (const bucket of spriteBuckets.values()) {
+      const items = bucket.items;
+      const tex = bucket.tex;
+      const layer = this.getOrCreateSpriteLayer(tex, items.length);
+      const count = Math.min(items.length, layer.capacity);
+      layer.mat.uniforms.uNoTint.value = tex.noTint ? 1 : 0;
+      layer.mesh.visible = count > 0;
+      layer.mesh.count = count;
+
+      const cols =
+        tex.mode === 'flipbook'
+          ? Math.max(1, tex.flipbook.columns)
+          : tex.mode === 'spritesheet'
+            ? Math.max(1, tex.spritesheet.columns)
+            : 1;
+      const rows =
+        tex.mode === 'flipbook'
+          ? Math.max(1, tex.flipbook.rows)
+          : tex.mode === 'spritesheet'
+            ? Math.max(1, tex.spritesheet.rows)
+            : 1;
       const totalCells = cols * rows;
 
       for (let i = 0; i < count; i++) {
-        const p = list[i];
+        const p = items[i];
         _pos.set(p.x, p.y, p.z);
         const s = Math.max(0.08, p.size * 1.4);
         _scale.set(s, s, s);
         _quat.identity();
         _mat4.compose(_pos, _quat, _scale);
-        this.spriteMesh.setMatrixAt(i, _mat4);
+        layer.mesh.setMatrixAt(i, _mat4);
 
         _color.set(tex.noTint ? '#ffffff' : p.color);
-        this.spriteColorAttr.setXYZ(i, _color.r, _color.g, _color.b);
-        this.spriteAlphaAttr.setX(i, p.alpha * state.fluid.gooOpacity);
-        this.spriteRotAttr.setX(i, THREE.MathUtils.degToRad(p.rotation));
+        layer.colorAttr.setXYZ(i, _color.r, _color.g, _color.b);
+        layer.alphaAttr.setX(i, p.alpha * (p.gooOpacity ?? state.fluid.gooOpacity));
+        layer.rotAttr.setX(i, THREE.MathUtils.degToRad(p.rotation));
 
         let cell = 0;
         if (tex.mode === 'flipbook' && totalCells > 1) {
@@ -947,47 +1064,15 @@ export class SandstormViewportController {
         const row = Math.floor(cell / cols);
         const u0 = col / cols;
         const v0 = 1 - (row + 1) / rows;
-        this.spriteUvAttr.setXYZW(i, u0, v0, 1 / cols, 1 / rows);
+        layer.uvAttr.setXYZW(i, u0, v0, 1 / cols, 1 / rows);
       }
 
       if (count > 0) {
-        this.spriteMesh.instanceMatrix.needsUpdate = true;
-        this.spriteColorAttr.needsUpdate = true;
-        this.spriteAlphaAttr.needsUpdate = true;
-        this.spriteUvAttr.needsUpdate = true;
-        this.spriteRotAttr.needsUpdate = true;
-      }
-    } else {
-      this.spriteMesh.visible = false;
-      this.spriteMesh.count = 0;
-      this.fieldMesh.count = count;
-      this.depthMesh.count = count;
-
-      for (let i = 0; i < count; i++) {
-        const p = list[i];
-        _pos.set(p.x, p.y, p.z);
-        _scale.set(1, 1, 1);
-        _quat.identity();
-        _mat4.compose(_pos, _quat, _scale);
-        this.fieldMesh.setMatrixAt(i, _mat4);
-        this.depthMesh.setMatrixAt(i, _mat4);
-
-        const rad = Math.max(0.08, p.size * radiusMult);
-        this.fieldRadiusAttr.setX(i, rad);
-        this.depthRadiusAttr.setX(i, rad);
-
-        _color.set(p.color);
-        this.fieldColorAttr.setXYZ(i, _color.r, _color.g, _color.b);
-        this.fieldAlphaAttr.setX(i, p.alpha);
-      }
-
-      if (count > 0) {
-        this.fieldMesh.instanceMatrix.needsUpdate = true;
-        this.depthMesh.instanceMatrix.needsUpdate = true;
-        this.fieldRadiusAttr.needsUpdate = true;
-        this.depthRadiusAttr.needsUpdate = true;
-        this.fieldColorAttr.needsUpdate = true;
-        this.fieldAlphaAttr.needsUpdate = true;
+        layer.mesh.instanceMatrix.needsUpdate = true;
+        layer.colorAttr.needsUpdate = true;
+        layer.alphaAttr.needsUpdate = true;
+        layer.uvAttr.needsUpdate = true;
+        layer.rotAttr.needsUpdate = true;
       }
     }
 
@@ -1027,17 +1112,20 @@ export class SandstormViewportController {
     u.uAccentColor.value.set(state.fluid.accentColor);
 
     this.blurMat.uniforms.uBlurRadius.value = Math.max(0.8, state.fluid.viscosity * 0.65);
-    return count;
+    return totalCount;
   }
 
   hideWireframe() {
     this.wireframeGroup.visible = false;
-    this.spriteMesh.visible = false;
+    for (const layer of this.spriteLayers.values()) {
+      layer.mesh.visible = false;
+      layer.mesh.count = 0;
+    }
     this.debrisMesh.visible = false;
   }
 
   renderLiquidOverlay(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
-    if (this.activeMeshMode !== 'metaball' || this.fieldMesh.count === 0) return;
+    if (this.fieldMesh.count === 0) return;
 
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
@@ -1092,8 +1180,16 @@ export class SandstormViewportController {
 
   dispose(mainScene: THREE.Scene) {
     mainScene.remove(this.wireframeGroup);
-    mainScene.remove(this.spriteMesh);
     mainScene.remove(this.debrisMesh);
+    for (const layer of this.spriteLayers.values()) {
+      mainScene.remove(layer.mesh);
+      layer.mesh.geometry.dispose();
+      layer.mat.dispose();
+      if (layer.texture && layer.texture !== this.fallbackTexture) {
+        layer.texture.dispose();
+      }
+    }
+    this.spriteLayers.clear();
     if (this.wireframeLines) {
       this.wireframeLines.geometry.dispose();
     }
@@ -1116,16 +1212,11 @@ export class SandstormViewportController {
     this.debrisGeo.dispose();
     this.fieldMesh.geometry.dispose();
     this.depthMesh.geometry.dispose();
-    this.spriteMesh.geometry.dispose();
     this.fieldMat.dispose();
     this.depthMat.dispose();
     this.blurMat.dispose();
     this.compositeMat.dispose();
-    this.spriteMat.dispose();
     this.debrisMat.dispose();
-    if (this.activeTexture && this.activeTexture !== this.fallbackTexture) {
-      this.activeTexture.dispose();
-    }
     this.fallbackTexture.dispose();
     this.fieldTarget.dispose();
     this.depthTarget.dispose();

@@ -14,6 +14,11 @@ import {
 import { PRESET_DEFINITIONS } from '../engine/presets';
 import { ORBIT_STYLE_OPTIONS } from '../engine/orbitMath';
 import { parseSnowstormJson } from '../engine/snowstormImport';
+import { parseVfxJson } from '../engine/vfxImport';
+import { parseSandstormModJson } from '../engine/sandstormExport';
+import { detectImportEditorMode } from '../utils/jsonImportDetect';
+import { VfxProjectState } from '../types/vfx';
+import { SandstormProjectState } from '../types/sandstorm';
 import {
   CornerAxisDirection,
   FourAxisDirection,
@@ -54,8 +59,12 @@ import { NumericInputWithSteppers } from './NumericInputWithSteppers';
 interface LeftSidebarProps {
   state: ParticleProjectState;
   particleLibrary: Record<string, ParticleProjectState>;
+  vfxLibrary?: Record<string, VfxProjectState>;
+  sandstormLibrary?: Record<string, SandstormProjectState>;
   onChangeState: (updater: (prev: ParticleProjectState) => ParticleProjectState) => void;
   onRegisterLibraryParticle?: (cfg: ParticleProjectState) => void;
+  onRegisterLibraryVfx?: (cfg: VfxProjectState) => void;
+  onRegisterLibrarySandstorm?: (cfg: SandstormProjectState) => void;
   recentEvents: string[];
   unlockParameters?: boolean;
   onToggleUnlockParameters?: (next: boolean) => void;
@@ -213,8 +222,12 @@ const CATEGORY_COLORS: Record<PresetCategory, { text: string; bg: string; dot: s
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   state,
   particleLibrary,
+  vfxLibrary = {},
+  sandstormLibrary: _sandstormLibrary = {},
   onChangeState,
   onRegisterLibraryParticle,
+  onRegisterLibraryVfx,
+  onRegisterLibrarySandstorm,
   recentEvents,
   unlockParameters = false,
   onToggleUnlockParameters,
@@ -253,7 +266,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     pendingEventImport.current = { section, action, kind, extraIndex };
     if (eventFileInputRef.current) {
       eventFileInputRef.current.accept =
-        kind === 'audio' ? 'audio/*,.wav,.ogg,.mp3' : '.json,.particle.json,application/json';
+        kind === 'audio'
+          ? 'audio/*,.wav,.ogg,.mp3'
+          : '.json,.particle.json,.vfx.json,.sandstorm.json,application/json';
       eventFileInputRef.current.value = '';
       eventFileInputRef.current.click();
     }
@@ -267,33 +282,74 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       const resultText = typeof reader.result === 'string' ? reader.result : undefined;
-      let parsedConfig: ParticleProjectState | undefined;
+      const cleanFileName = file.name.replace(
+        /\.(particle|vfx|sandstorm)\.json$|\.json$|\.wav$|\.ogg$|\.mp3$/i,
+        ''
+      );
 
-      if (target.kind === 'particle' && resultText) {
-        try {
-          parsedConfig = parseSnowstormJson(resultText, {
-            fallbackFilename: file.name,
-            library: particleLibrary,
-          });
-          onRegisterLibraryParticle?.(parsedConfig);
-        } catch {
-          // Non-Snowstorm or malformed JSON; leave parsedConfig undefined
-        }
-      }
-
-      const cleanFileName = file.name.replace(/\.particle\.json$|\.json$|\.wav$|\.ogg$|\.mp3$/i, '');
-      const ref: EventImportRef = {
+      let ref: EventImportRef = {
         enabled: true,
-        name: parsedConfig?.identifier || cleanFileName,
+        name: cleanFileName,
         sourceType: 'imported',
         dataUrl: resultText,
-        ...(parsedConfig
-          ? {
+      };
+
+      if (target.kind === 'particle' && resultText) {
+        const mode = detectImportEditorMode(resultText, file.name);
+        if (mode === 'sandstorm') {
+          try {
+            const parsedSs = parseSandstormModJson(resultText);
+            onRegisterLibrarySandstorm?.(parsedSs);
+            ref = {
+              enabled: true,
+              name: parsedSs.identifier,
+              sourceType: 'imported',
+              targetKind: 'sandstorm',
+              importedIdentifier: parsedSs.identifier,
+              hybridConfig: parsedSs,
+            };
+          } catch {
+            // Leave fallback ref
+          }
+        } else if (mode === 'blockstorm_vfx') {
+          try {
+            const parsedVfx = parseVfxJson(resultText, {
+              fallbackFilename: file.name,
+              library: vfxLibrary,
+            });
+            onRegisterLibraryVfx?.(parsedVfx);
+            ref = {
+              enabled: true,
+              name: parsedVfx.identifier,
+              sourceType: 'imported',
+              targetKind: 'vfx',
+              importedIdentifier: parsedVfx.identifier,
+              hybridConfig: parsedVfx,
+            };
+          } catch {
+            // Leave fallback ref
+          }
+        } else {
+          try {
+            const parsedConfig = parseSnowstormJson(resultText, {
+              fallbackFilename: file.name,
+              library: particleLibrary,
+            });
+            onRegisterLibraryParticle?.(parsedConfig);
+            ref = {
+              enabled: true,
+              name: parsedConfig.identifier || cleanFileName,
+              sourceType: 'imported',
+              targetKind: 'particle',
+              dataUrl: resultText,
               importedIdentifier: parsedConfig.identifier,
               importedConfig: parsedConfig,
-            }
-          : {}),
-      };
+            };
+          } catch {
+            // Non-Snowstorm or malformed JSON; leave fallback ref
+          }
+        }
+      }
 
       onChangeState((prev) => {
         const events = { ...prev.events };
@@ -356,6 +412,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         name,
         presetRef: name as FlowPresetName,
         sourceType: 'builtin',
+        targetKind: undefined,
+        hybridConfig: undefined,
       };
       return {
         ...prev,
@@ -488,6 +546,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           name: 'Sparkle Burst',
                           presetRef: 'Sparkle Burst',
                           sourceType: 'builtin',
+                          targetKind: undefined,
+                          hybridConfig: undefined,
                           importedIdentifier: undefined,
                           importedConfig: undefined,
                         })

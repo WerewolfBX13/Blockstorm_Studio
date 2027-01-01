@@ -1,3 +1,4 @@
+import { TextureSettings } from '../types/particle';
 import {
   SandstormCollisionConfig,
   SandstormEmitterConfig,
@@ -10,6 +11,7 @@ import {
   DEFAULT_SANDSTORM_COLLISION,
   DEFAULT_SANDSTORM_EMITTER,
   DEFAULT_SANDSTORM_FLUID,
+  createDefaultSandstormTexture,
   findSandstormPreset,
   createDefaultCustomMesh,
   getSegmentDimensions,
@@ -72,6 +74,9 @@ export interface SandstormParticle {
   disableAllMotion: boolean;
   disableParticleRotation: boolean;
   spawnSource: 'emitter' | 'particles';
+  particleMesh: 'metaball' | 'sprite';
+  texture?: TextureSettings;
+  gooOpacity: number;
   hiddenByCollider?: boolean;
 }
 
@@ -116,10 +121,12 @@ export interface ActiveChainedSandstorm {
     accentColor: string;
     viscosity: number;
     glitchAmount: number;
+    gooOpacity?: number;
     rainbowSprites?: boolean;
   };
   events: SandstormEventsConfig | null;
   particleMesh: 'metaball' | 'sprite';
+  texture?: TextureSettings;
   origin: [number, number, number];
   offsetPos: [number, number, number];
   inheritVel: [number, number, number];
@@ -469,12 +476,13 @@ function isImportedSandstormState(raw: unknown): raw is Partial<SandstormProject
 
 /**
  * Resolves a chained Sandstorm trigger node into its own isolated emitter,
- * collision, and fluid configuration. Chained Sandstorms do NOT inherit
- * Bound To Cage, cage dimensions, cage rotation, or motion flags from the main Sandstorm.
+ * collision, fluid, mesh, and texture configuration. Chained Sandstorms ALWAYS
+ * use their own Bound To Cage, cage dimensions, cage rotation, and fluid colors
+ * (never overwritten by the main Sandstorm or stale node copies).
  */
 export function resolveChainedSandstormConfig(
   node: SandstormTriggerNode,
-  rootState: SandstormProjectState
+  _rootState: SandstormProjectState
 ): {
   emitter: SandstormEmitterConfig;
   collision: SandstormCollisionConfig;
@@ -484,10 +492,12 @@ export function resolveChainedSandstormConfig(
     accentColor: string;
     viscosity: number;
     glitchAmount: number;
+    gooOpacity?: number;
     rainbowSprites?: boolean;
   };
   events: SandstormEventsConfig | null;
   particleMesh: 'metaball' | 'sprite';
+  texture?: TextureSettings;
 } {
   const imported =
     node.sourceType === 'imported' && isImportedSandstormState(node.importedConfig)
@@ -498,10 +508,7 @@ export function resolveChainedSandstormConfig(
     const impEm = imported.emitter;
     const impCol = imported.collision;
     const impFl = imported.fluid;
-    const childBound =
-      node.boundToCage !== undefined
-        ? Boolean(node.boundToCage)
-        : Boolean(impEm?.boundToCage);
+    const childBound = Boolean(impEm?.boundToCage);
     return {
       emitter: {
         ...DEFAULT_SANDSTORM_EMITTER,
@@ -527,26 +534,24 @@ export function resolveChainedSandstormConfig(
         snapToGround: node.snapToGround ?? impCol?.snapToGround ?? false,
       },
       fluid: {
-        primaryColor: node.primaryColor || impFl?.primaryColor || DEFAULT_SANDSTORM_FLUID.primaryColor,
-        secondaryColor: node.secondaryColor || impFl?.secondaryColor || DEFAULT_SANDSTORM_FLUID.secondaryColor,
-        accentColor: node.accentColor || impFl?.accentColor || DEFAULT_SANDSTORM_FLUID.accentColor,
+        primaryColor: impFl?.primaryColor || node.primaryColor || DEFAULT_SANDSTORM_FLUID.primaryColor,
+        secondaryColor: impFl?.secondaryColor || node.secondaryColor || DEFAULT_SANDSTORM_FLUID.secondaryColor,
+        accentColor: impFl?.accentColor || node.accentColor || DEFAULT_SANDSTORM_FLUID.accentColor,
         viscosity: impFl?.viscosity ?? DEFAULT_SANDSTORM_FLUID.viscosity,
         glitchAmount: impFl?.glitchAmount ?? DEFAULT_SANDSTORM_FLUID.glitchAmount,
+        gooOpacity: impFl?.gooOpacity ?? DEFAULT_SANDSTORM_FLUID.gooOpacity,
         rainbowSprites: impFl?.rainbowSprites,
       },
       events: node.children || imported.events || null,
-      particleMesh:
-        imported.particleMesh === 'sprite' || imported.particleMesh === 'metaball'
-          ? imported.particleMesh
-          : rootState.particleMesh,
+      particleMesh: imported.particleMesh === 'sprite' ? 'sprite' : 'metaball',
+      texture: imported.texture
+        ? { ...createDefaultSandstormTexture(), ...imported.texture }
+        : createDefaultSandstormTexture(),
     };
   }
 
   const def = findSandstormPreset(node.preset);
-  const childBound =
-    node.boundToCage !== undefined
-      ? Boolean(node.boundToCage)
-      : Boolean(def.emitter.boundToCage);
+  const childBound = Boolean(def.emitter.boundToCage);
   return {
     emitter: {
       ...DEFAULT_SANDSTORM_EMITTER,
@@ -572,15 +577,17 @@ export function resolveChainedSandstormConfig(
       snapToGround: node.snapToGround ?? def.collision?.snapToGround ?? false,
     },
     fluid: {
-      primaryColor: node.primaryColor || def.fluid.primaryColor || DEFAULT_SANDSTORM_FLUID.primaryColor,
-      secondaryColor: node.secondaryColor || def.fluid.secondaryColor || DEFAULT_SANDSTORM_FLUID.secondaryColor,
-      accentColor: node.accentColor || def.fluid.accentColor || DEFAULT_SANDSTORM_FLUID.accentColor,
+      primaryColor: def.fluid.primaryColor || node.primaryColor || DEFAULT_SANDSTORM_FLUID.primaryColor,
+      secondaryColor: def.fluid.secondaryColor || node.secondaryColor || DEFAULT_SANDSTORM_FLUID.secondaryColor,
+      accentColor: def.fluid.accentColor || node.accentColor || DEFAULT_SANDSTORM_FLUID.accentColor,
       viscosity: def.fluid.viscosity ?? DEFAULT_SANDSTORM_FLUID.viscosity,
       glitchAmount: def.fluid.glitchAmount ?? DEFAULT_SANDSTORM_FLUID.glitchAmount,
+      gooOpacity: def.fluid.gooOpacity ?? DEFAULT_SANDSTORM_FLUID.gooOpacity,
       rainbowSprites: def.fluid.rainbowSprites,
     },
     events: node.children || null,
-    particleMesh: rootState.particleMesh,
+    particleMesh: 'metaball',
+    texture: createDefaultSandstormTexture(),
   };
 }
 
@@ -621,6 +628,7 @@ export class SandstormSimulationEngine {
       accentColor: string;
       viscosity: number;
       glitchAmount: number;
+      gooOpacity?: number;
       rainbowSprites?: boolean;
     },
     collision: SandstormCollisionConfig,
@@ -631,7 +639,8 @@ export class SandstormSimulationEngine {
     scaleMult = 1,
     targetList: SandstormParticle[] = this.particles,
     particleMesh: 'metaball' | 'sprite' = 'metaball',
-    chainId: string | null = null
+    chainId: string | null = null,
+    texture?: TextureSettings
   ): SandstormParticle | null {
     if (this.particles.length + this.pendingSpawns.length >= HARD_PARTICLE_CAP) return null;
 
@@ -757,10 +766,110 @@ export class SandstormSimulationEngine {
       disableAllMotion: isStatic,
       disableParticleRotation: disableRot,
       spawnSource: events?.advanced?.spawnSource ?? 'emitter',
+      particleMesh,
+      texture,
+      gooOpacity: fluid.gooOpacity ?? 1,
       hiddenByCollider: false,
     };
     targetList.push(p);
     return p;
+  }
+
+  /**
+   * Spawns a live Sandstorm system triggered externally by Vanilla or Blockstorm VFX events.
+   */
+  spawnExternalSandstorm(
+    cfg: SandstormProjectState,
+    origin: [number, number, number],
+    chainKey: string,
+    options?: { isBurst?: boolean; count?: number; duration?: number }
+  ) {
+    const childOrigin: [number, number, number] = [
+      origin[0],
+      cfg.collision.snapToGround ? 0.12 : origin[1],
+      origin[2],
+    ];
+    const hasEvents =
+      cfg.events.atSpawn.length > 0 ||
+      cfg.events.atLifetime.length > 0 ||
+      cfg.events.atCollision.length > 0 ||
+      cfg.events.atDeath.length > 0;
+    const isBurst = Boolean(options?.isBurst || cfg.emitter.burstEnabled || cfg.emitter.emissionRate <= 0);
+    if (isBurst) {
+      const burstCount = Math.max(
+        1,
+        Math.min(400, Math.round(options?.count || cfg.emitter.burstCount || 20))
+      );
+      for (let i = 0; i < burstCount; i++) {
+        this.spawnFromConfig(
+          cfg.emitter,
+          childOrigin,
+          cfg.fluid,
+          cfg.collision,
+          hasEvents ? cfg.events : null,
+          1,
+          i === 0 || cfg.events.advanced?.spawnSource === 'particles',
+          [0, 0, 0],
+          1,
+          this.pendingSpawns,
+          cfg.particleMesh,
+          chainKey,
+          cfg.texture
+        );
+      }
+      return;
+    }
+
+    const duration = Math.max(0.5, options?.duration ?? cfg.emitter.lifetime ?? 1.2);
+    const existing = this.activeChains.find((c) => c.key === chainKey);
+    if (existing) {
+      existing.origin = childOrigin;
+      existing.age = 0;
+      existing.duration = duration;
+      existing.emitter = cfg.emitter;
+      existing.collision = cfg.collision;
+      existing.fluid = cfg.fluid;
+      existing.events = hasEvents ? cfg.events : null;
+      existing.particleMesh = cfg.particleMesh;
+      existing.texture = cfg.texture;
+      return;
+    }
+    if (this.activeChains.length >= MAX_ACTIVE_CHAINS) return;
+    this.activeChains.push({
+      key: chainKey,
+      nodeId: chainKey,
+      emitter: cfg.emitter,
+      collision: cfg.collision,
+      fluid: cfg.fluid,
+      events: hasEvents ? cfg.events : null,
+      particleMesh: cfg.particleMesh,
+      texture: cfg.texture,
+      origin: childOrigin,
+      offsetPos: [0, 0, 0],
+      inheritVel: [0, 0, 0],
+      scaleMult: 1,
+      depth: 1,
+      anchorToRoot: true,
+      age: 0,
+      duration,
+      emitAccum: 0,
+      leaderArmed: true,
+    });
+    this.spawnFromConfig(
+      cfg.emitter,
+      childOrigin,
+      cfg.fluid,
+      cfg.collision,
+      hasEvents ? cfg.events : null,
+      1,
+      true,
+      [0, 0, 0],
+      1,
+      this.pendingSpawns,
+      cfg.particleMesh,
+      chainKey,
+      cfg.texture
+    );
   }
 
   private spawnTriggerNode(
@@ -791,11 +900,13 @@ export class SandstormSimulationEngine {
     cb?.onTrigger?.(kind, node, triggerPos);
 
     // Play SFX action only notifies callback (Viewport3D plays audio)
-    if (node.action === 'playSfx') return;
+    if (node.action === 'playSfx') return false;
     // Chained Vanilla particle & Blockstorm VFX nodes render via their native engines
     // (never spawn fallback Sandstorm metaball goo blobs).
-    if (node.sourceType === 'particle' || node.sourceType === 'vfx') return;
-    if (parent.depth >= MAX_EVENT_DEPTH) return;
+    if (node.sourceType === 'particle' || node.sourceType === 'vfx') {
+      return node.action === 'evolve' && !anchorToRoot;
+    }
+    if (parent.depth >= MAX_EVENT_DEPTH) return false;
 
     const {
       emitter: childEmitter,
@@ -803,6 +914,7 @@ export class SandstormSimulationEngine {
       fluid: childFluid,
       events: childEvents,
       particleMesh: childMesh,
+      texture: childTexture,
     } = resolveChainedSandstormConfig(node, rootState);
     const childOrigin: [number, number, number] = [
       basePos[0] + node.offsetPos[0],
@@ -817,20 +929,76 @@ export class SandstormSimulationEngine {
           parent.vz * node.inheritedVelocity,
         ];
 
+    const nextDepth = parent.depth + 1;
+    const targetTag = node.importedIdentifier || node.id;
+    const chainKey = anchorToRoot
+      ? `emitter:d${nextDepth}:${kind}:${targetTag}`
+      : `particle:d${nextDepth}:${kind}:${targetTag}:${parent.id}`;
+
+    // When evolving in "From Particles" mode, transform this particle directly in place
+    // so every particle smoothly becomes the target Sandstorm (e.g. fire -> smoke) with its own mesh/texture/cage.
+    if (node.action === 'evolve' && !anchorToRoot) {
+      const lifeJitter = 0.8 + this.rng.next() * 0.4;
+      const scaleMult = node.scaleMultiplier || 1;
+      parent.color =
+        childMesh === 'sprite'
+          ? sampleVariedParticleColor(
+              childFluid.secondaryColor,
+              childFluid.primaryColor,
+              childFluid.accentColor,
+              Boolean(childFluid.rainbowSprites),
+              parent.id * 0.713
+            )
+          : childFluid.primaryColor;
+      parent.secondaryColor = childFluid.secondaryColor;
+      parent.accentColor = childFluid.accentColor;
+      parent.particleMesh = childMesh;
+      parent.texture = childTexture;
+      parent.gooOpacity = childFluid.gooOpacity ?? 1;
+      parent.viscosity = childFluid.viscosity;
+      parent.glitchAmount = childFluid.glitchAmount;
+      parent.initialSize = Math.max(0.05, childEmitter.initialSize * scaleMult);
+      parent.endSize = Math.max(0.03, childEmitter.endSize * scaleMult);
+      parent.size = parent.initialSize;
+      parent.fadeIn = Math.max(0, Math.min(1, childEmitter.fadeIn ?? 0.1));
+      parent.fadeOut = Math.max(0, Math.min(1, childEmitter.fadeOut ?? 0.2));
+      parent.age = 0;
+      parent.lifetime = Math.max(0.18, childEmitter.lifetime * lifeJitter);
+      parent.drag = childEmitter.disableAllMotion ? 0 : childEmitter.drag;
+      parent.gravity = childEmitter.disableAllMotion ? 0 : childEmitter.gravity;
+      parent.turbulence = childEmitter.disableAllMotion ? 0 : childEmitter.turbulence;
+      parent.swirl = childEmitter.disableAllMotion ? 0 : childEmitter.swirl;
+      parent.jitter = childEmitter.disableAllMotion ? 0 : childEmitter.jitter ?? 0;
+      parent.disableAllMotion = Boolean(childEmitter.disableAllMotion);
+      parent.disableParticleRotation = childEmitter.disableParticleRotation !== false;
+      parent.boundToCage = Boolean(childEmitter.boundToCage);
+      parent.cageDimensions = [...childEmitter.dimensions] as [number, number, number];
+      parent.cageRotation = [...(childEmitter.cageRotation || [0, 0, 0])] as [number, number, number];
+      parent.centerX = childOrigin[0];
+      parent.centerY = childCollision.snapToGround ? 0.2 : childOrigin[1];
+      parent.centerZ = childOrigin[2];
+      parent.collision = childCollision;
+      parent.depth = nextDepth;
+      parent.chainId = chainKey;
+      parent.events = childEvents && nextDepth < MAX_EVENT_DEPTH ? childEvents : null;
+      parent.firedSpawn = false;
+      parent.firedLifetimeIds = new Set<string>();
+      parent.evolvedCollisionIds = new Set<string>();
+      parent.vx = inheritVel[0] + childEmitter.flowVelocity[0] * 0.35;
+      parent.vy = inheritVel[1] + childEmitter.flowVelocity[1] * 0.35;
+      parent.vz = inheritVel[2] + childEmitter.flowVelocity[2] * 0.35;
+      parent.pooled = false;
+      return false;
+    }
+
     if (node.action === 'evolve') {
-      // Evolve mutates parent's appearance slightly and spawns the evolved replacement stage
       parent.color = childFluid.primaryColor;
       parent.secondaryColor = childFluid.secondaryColor;
       parent.accentColor = childFluid.accentColor;
     }
 
     const isContinuous = !childEmitter.burstEnabled && childEmitter.emissionRate > 0;
-    const nextDepth = parent.depth + 1;
-    const targetTag = node.importedIdentifier || node.id;
-    const chainKey = anchorToRoot
-      ? `emitter:d${nextDepth}:${kind}:${targetTag}`
-      : `particle:d${nextDepth}:${kind}:${targetTag}:${parent.id}`;
-    if (isContinuous) {
+    if (isContinuous && anchorToRoot) {
       const duration = Math.max(0.5, childEmitter.lifetime, rootState.emitter.lifetime);
       const existing = this.activeChains.find((c) => c.key === chainKey);
       if (existing) {
@@ -841,6 +1009,7 @@ export class SandstormSimulationEngine {
         existing.fluid = childFluid;
         existing.events = childEvents;
         existing.particleMesh = childMesh;
+        existing.texture = childTexture;
         existing.scaleMult = node.scaleMultiplier || 1;
         existing.duration = duration;
         existing.age = 0;
@@ -854,6 +1023,7 @@ export class SandstormSimulationEngine {
           fluid: childFluid,
           events: childEvents,
           particleMesh: childMesh,
+          texture: childTexture,
           origin: childOrigin,
           offsetPos: [...node.offsetPos] as [number, number, number],
           inheritVel,
@@ -878,10 +1048,35 @@ export class SandstormSimulationEngine {
           node.scaleMultiplier || 1,
           this.pendingSpawns,
           childMesh,
-          chainKey
+          chainKey,
+          childTexture
         );
       }
-      return;
+      return false;
+    }
+
+    // For per-particle spawnParticle (spawnSource === 'particles'), spawn compact child particles
+    // from each triggering particle without overflowing activeChains.
+    if (!anchorToRoot) {
+      const perParticleCount = isContinuous ? 1 : Math.min(8, Math.max(1, Math.round(node.particleCount || 2)));
+      for (let i = 0; i < perParticleCount; i++) {
+        this.spawnFromConfig(
+          childEmitter,
+          childOrigin,
+          childFluid,
+          childCollision,
+          childEvents,
+          nextDepth,
+          i === 0,
+          inheritVel,
+          node.scaleMultiplier || 1,
+          this.pendingSpawns,
+          childMesh,
+          chainKey,
+          childTexture
+        );
+      }
+      return false;
     }
 
     const useImportedBurst =
@@ -910,9 +1105,11 @@ export class SandstormSimulationEngine {
         node.scaleMultiplier || 1,
         this.pendingSpawns,
         childMesh,
-        chainKey
+        chainKey,
+        childTexture
       );
     }
+    return false;
   }
 
   step(
@@ -921,9 +1118,11 @@ export class SandstormSimulationEngine {
     isPlaying: boolean,
     playbackMode: 'loop' | 'once',
     cb?: SandstormEventCallbacks,
-    sceneColliders?: SandstormSceneColliders
+    sceneColliders?: SandstormSceneColliders,
+    options?: { emitRoot?: boolean }
   ) {
     if (!isPlaying) return;
+    const emitRoot = options?.emitRoot ?? true;
     const clampedDt = Math.min(0.05, Math.max(0.001, dt));
     this.elapsed += clampedDt;
     this.cycleTimer += clampedDt;
@@ -979,7 +1178,9 @@ export class SandstormSimulationEngine {
       truncSegs > 1 &&
       Math.floor((this.elapsed / Math.max(0.2, state.emitter.lifetime)) * truncSegs) % 2 === 1;
 
+    const perParticleEvents = state.events.advanced?.spawnSource === 'particles';
     if (
+      emitRoot &&
       !burstOnly &&
       !truncGapOff &&
       state.emitter.emissionRate > 0 &&
@@ -989,8 +1190,8 @@ export class SandstormSimulationEngine {
       const toSpawn = Math.floor(this.emitAccum);
       this.emitAccum -= toSpawn;
       for (let i = 0; i < toSpawn && this.particles.length < maxCount; i++) {
-        const makeLeader = this.leaderArmed && i === 0;
-        if (makeLeader) this.leaderArmed = false;
+        const makeLeader = perParticleEvents || (this.leaderArmed && i === 0);
+        if (!perParticleEvents && makeLeader) this.leaderArmed = false;
         this.spawnFromConfig(
           state.emitter,
           state.origin,
@@ -1002,7 +1203,9 @@ export class SandstormSimulationEngine {
           [0, 0, 0],
           1,
           this.particles,
-          state.particleMesh
+          state.particleMesh,
+          null,
+          state.texture
         );
       }
     }
@@ -1010,7 +1213,7 @@ export class SandstormSimulationEngine {
     // Burst / pulsed emission (Burst toggle OR emissionRate === 0)
     const maxLoops = Math.max(1, Math.min(999, Math.round(state.emitter.burstLoop || 1)));
     const pulseGap = Math.max(0.15, state.emitter.pulseInterval || state.emitter.lifetime || 1.2);
-    const wantsBurst = state.emitter.burstEnabled || state.emitter.emissionRate === 0;
+    const wantsBurst = emitRoot && (state.emitter.burstEnabled || state.emitter.emissionRate === 0);
     const canBurstAgain = playbackMode === 'loop' || this.burstsDone < maxLoops;
     const shouldPulse =
       wantsBurst &&
@@ -1030,11 +1233,13 @@ export class SandstormSimulationEngine {
           state.collision,
           hasRootEvents ? state.events : null,
           0,
-          i === 0,
+          perParticleEvents || i === 0,
           [0, 0, 0],
           1,
           this.particles,
-          state.particleMesh
+          state.particleMesh,
+          null,
+          state.texture
         );
       }
       // Debris Physics removed from Sandstorm Collide tab
@@ -1049,7 +1254,7 @@ export class SandstormSimulationEngine {
       for (const c of this.activeChains) {
         c.age += clampedDt;
         if (c.age >= c.duration) continue;
-        if (c.depth === 1 && c.anchorToRoot && currentSpawnSource === 'emitter') {
+        if (emitRoot && c.depth === 1 && c.anchorToRoot && currentSpawnSource === 'emitter') {
           c.origin = [
             state.origin[0] + c.offsetPos[0],
             c.collision.snapToGround ? 0.12 : state.origin[1] + c.offsetPos[1],
@@ -1065,9 +1270,10 @@ export class SandstormSimulationEngine {
         for (const ep of this.particles) {
           if (ep.chainId === c.nodeId) activeChainCount++;
         }
+        const chainPerParticle = c.events?.advanced?.spawnSource === 'particles';
         for (let i = 0; i < toEmit && activeChainCount < chainMax; i++) {
-          const makeLeader = c.leaderArmed && i === 0;
-          if (makeLeader) c.leaderArmed = false;
+          const makeLeader = chainPerParticle || (c.leaderArmed && i === 0);
+          if (!chainPerParticle && makeLeader) c.leaderArmed = false;
           this.spawnFromConfig(
             c.emitter,
             c.origin,
@@ -1080,7 +1286,8 @@ export class SandstormSimulationEngine {
             c.scaleMult,
             this.pendingSpawns,
             c.particleMesh,
-            c.nodeId
+            c.nodeId,
+            c.texture
           );
           activeChainCount++;
         }
@@ -1146,8 +1353,9 @@ export class SandstormSimulationEngine {
       }
 
       const progress = p.age / p.lifetime;
+      let killNow = false;
 
-      // 2. At Lifetime (Trigger Point)
+      // 2. At Lifetime (Trigger Point — individualized per node)
       if (p.events) {
         for (const node of p.events.atLifetime) {
           const threshold =
@@ -1156,10 +1364,15 @@ export class SandstormSimulationEngine {
               : Math.min(0.95, Math.max(0.05, node.delaySec / Math.max(0.2, p.lifetime)));
           if (!p.firedLifetimeIds.has(node.id) && progress >= threshold) {
             p.firedLifetimeIds.add(node.id);
-            this.spawnTriggerNode(node, p, state, 'atLifetime', cb);
+            const shouldExpire = this.spawnTriggerNode(node, p, state, 'atLifetime', cb);
+            if (shouldExpire) {
+              killNow = true;
+              break;
+            }
           }
         }
       }
+      if (killNow) continue;
 
       // Interpolate size & rotation (respect disableParticleRotation)
       p.size = p.initialSize + (p.endSize - p.initialSize) * progress;
@@ -1172,7 +1385,6 @@ export class SandstormSimulationEngine {
       const fo = p.fadeOut > 0.005 ? Math.min(1, Math.max(0, (1 - progress) / p.fadeOut)) : 1;
       p.alpha = Math.max(0, Math.min(1, Math.min(fi, fo)));
 
-      let killNow = false;
       const prevX = p.x;
       const prevY = p.y;
       const prevZ = p.z;
@@ -1392,7 +1604,9 @@ export class SandstormSimulationEngine {
                   p.collision.hitboxBehavior !== 'skip');
               if (onceOnly && p.evolvedCollisionIds.has(node.id)) continue;
               if (onceOnly) p.evolvedCollisionIds.add(node.id);
-              this.spawnTriggerNode(node, p, state, 'atCollision', cb);
+              if (this.spawnTriggerNode(node, p, state, 'atCollision', cb)) {
+                killNow = true;
+              }
             }
           }
 

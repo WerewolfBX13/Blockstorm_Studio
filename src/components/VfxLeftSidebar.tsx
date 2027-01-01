@@ -24,6 +24,9 @@ import {
 } from '../engine/vfxPresets';
 import { parseSnowstormJson } from '../engine/snowstormImport';
 import { parseVfxJson } from '../engine/vfxImport';
+import { parseSandstormModJson } from '../engine/sandstormExport';
+import { SANDSTORM_CORE_PRESETS, SandstormProjectState } from '../types/sandstorm';
+import { detectImportEditorMode } from '../utils/jsonImportDetect';
 import { BUILTIN_SOUNDS } from '../utils/soundSynth';
 import { clamp } from '../engine/stateRules';
 import { ORBIT_STYLE_OPTIONS } from '../engine/orbitMath';
@@ -33,9 +36,11 @@ interface VfxLeftSidebarProps {
   state: VfxProjectState;
   particleLibrary: Record<string, ParticleProjectState>;
   vfxLibrary: Record<string, VfxProjectState>;
+  sandstormLibrary?: Record<string, SandstormProjectState>;
   onChangeState: (updater: (prev: VfxProjectState) => VfxProjectState) => void;
   onRegisterLibraryParticle?: (cfg: ParticleProjectState) => void;
   onRegisterLibraryVfx?: (cfg: VfxProjectState) => void;
+  onRegisterLibrarySandstorm?: (cfg: SandstormProjectState) => void;
   recentEvents: string[];
   unlockParameters?: boolean;
 }
@@ -293,9 +298,11 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
   state,
   particleLibrary,
   vfxLibrary,
+  sandstormLibrary = {},
   onChangeState,
   onRegisterLibraryParticle,
   onRegisterLibraryVfx,
+  onRegisterLibrarySandstorm,
   recentEvents,
   unlockParameters = false,
 }) => {
@@ -322,9 +329,7 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
       eventFileInputRef.current.accept =
         kind === 'audio'
           ? 'audio/*,.wav,.ogg,.mp3'
-          : kind === 'vfx'
-            ? '.json,.vfx.json,application/json'
-            : '.json,.particle.json,.vfx.json,application/json';
+          : '.json,.particle.json,.vfx.json,.sandstorm.json,application/json';
       eventFileInputRef.current.value = '';
       eventFileInputRef.current.click();
     }
@@ -362,10 +367,34 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
       } else {
         try {
           const rawObj = JSON.parse(resultText) as Record<string, unknown>;
-          const isBlockstormVfx = Boolean(rawObj?.blockstorm_vfx);
-          const isVanillaParticle = Boolean(rawObj?.particle_effect);
+          const detectedMode = detectImportEditorMode(resultText, file.name);
 
-          if (target.kind === 'vfx' || (target.kind === 'particle' && isBlockstormVfx && !isVanillaParticle)) {
+          if (detectedMode === 'sandstorm') {
+            const parsedSs = parseSandstormModJson(resultText);
+            onRegisterLibrarySandstorm?.(parsedSs);
+            onChangeState((p) => {
+              const ev = p.events[target.key];
+              const extras = Array.isArray(ev.extraSpawns) ? [...ev.extraSpawns] : [];
+              const idx = typeof target.extraIndex === 'number' ? target.extraIndex : extras.length;
+              const prevId = extras[idx]?.id || `vfx-extra-ss-${Date.now()}`;
+              extras[idx] = {
+                id: prevId,
+                kind: 'sandstorm',
+                enabled: true,
+                presetName: parsedSs.preset,
+                sourceType: 'imported',
+                importedIdentifier: parsedSs.identifier,
+                hybridConfig: parsedSs,
+              };
+              return {
+                ...p,
+                events: {
+                  ...p.events,
+                  [target.key]: { ...ev, extraSpawns: extras },
+                },
+              };
+            });
+          } else if (detectedMode === 'blockstorm_vfx' || (target.kind === 'vfx' && detectedMode !== 'vanilla')) {
             const parsedVfx = parseVfxJson(rawObj, {
               fallbackFilename: file.name,
               library: vfxLibrary,
@@ -547,6 +576,7 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
     Object.values(VFX_PRESET_DEFINITIONS)[0];
   const importedParticleIds = useMemo(() => Object.keys(particleLibrary), [particleLibrary]);
   const importedVfxIds = useMemo(() => Object.keys(vfxLibrary), [vfxLibrary]);
+  const importedSandstormIds = useMemo(() => Object.keys(sandstormLibrary), [sandstormLibrary]);
   const handleSelectPreset = useCallback(
     (preset: VfxPresetItem) => onChangeState((p) => applyVfxPreset(p, preset)),
     [onChangeState]
@@ -2190,26 +2220,47 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
                               className="accent-violet-400"
                             />
                             <span className="truncate">
-                              Extra {extra.kind === 'particle' ? 'Particle' : 'VFX'} #{idx + 1}
+                              Extra{' '}
+                              {extra.kind === 'particle'
+                                ? 'Particle'
+                                : extra.kind === 'sandstorm'
+                                  ? 'Sandstorm'
+                                  : 'VFX'}{' '}
+                              #{idx + 1}
                             </span>
                           </label>
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
                               aria-label={`${title} toggle extra spawn ${idx + 1} kind`}
-                              onClick={() =>
+                              onClick={() => {
+                                const nextKind =
+                                  extra.kind === 'vfx'
+                                    ? 'particle'
+                                    : extra.kind === 'particle'
+                                      ? 'sandstorm'
+                                      : 'vfx';
                                 updateExtraSpawn(key, idx, {
-                                  kind: extra.kind === 'particle' ? 'vfx' : 'particle',
+                                  kind: nextKind,
                                   presetName:
-                                    extra.kind === 'particle' ? 'Water Splash' : 'Sparkle Burst',
+                                    nextKind === 'particle'
+                                      ? 'Sparkle Burst'
+                                      : nextKind === 'sandstorm'
+                                        ? 'Sparkle'
+                                        : 'Water Splash',
                                   sourceType: 'builtin',
                                   importedIdentifier: undefined,
                                   importedConfig: undefined,
-                                })
-                              }
+                                  hybridConfig: undefined,
+                                });
+                              }}
                               className="px-1.5 py-0.5 text-[9.5px] bg-[#1b2029] hover:bg-[#252c38] border border-white/10 rounded text-slate-300 cursor-pointer"
                             >
-                              {extra.kind === 'particle' ? 'Particle' : 'VFX'}
+                              {extra.kind === 'particle'
+                                ? 'Particle'
+                                : extra.kind === 'sandstorm'
+                                  ? 'Sandstorm'
+                                  : 'VFX'}
                             </button>
                             <button
                               type="button"
@@ -2251,10 +2302,15 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
                                   onClick={() =>
                                     updateExtraSpawn(key, idx, {
                                       presetName:
-                                        extra.kind === 'particle' ? 'Sparkle Burst' : 'Water Splash',
+                                        extra.kind === 'particle'
+                                          ? 'Sparkle Burst'
+                                          : extra.kind === 'sandstorm'
+                                            ? 'Sparkle'
+                                            : 'Water Splash',
                                       sourceType: 'builtin',
                                       importedIdentifier: undefined,
                                       importedConfig: undefined,
+                                      hybridConfig: undefined,
                                     })
                                   }
                                   className="px-1.5 py-0.5 text-[10px] bg-[#181c23] hover:bg-white/10 border border-white/10 rounded text-slate-300 shrink-0 cursor-pointer"
@@ -2283,6 +2339,24 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
                                         : {
                                             presetName: val,
                                             sourceType: 'builtin',
+                                          }
+                                    );
+                                  } else if (extra.kind === 'sandstorm') {
+                                    const libSs = sandstormLibrary[val];
+                                    updateExtraSpawn(
+                                      key,
+                                      idx,
+                                      libSs
+                                        ? {
+                                            presetName: libSs.preset,
+                                            sourceType: 'imported',
+                                            importedIdentifier: libSs.identifier,
+                                            hybridConfig: libSs,
+                                          }
+                                        : {
+                                            presetName: val,
+                                            sourceType: 'builtin',
+                                            hybridConfig: undefined,
                                           }
                                     );
                                   } else {
@@ -2321,6 +2395,25 @@ export const VfxLeftSidebar: React.FC<VfxLeftSidebarProps> = React.memo(({
                                       {FLOW_PRESETS.filter((p) => p !== 'Custom').map((p) => (
                                         <option key={p} value={p}>
                                           {p}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  </>
+                                ) : extra.kind === 'sandstorm' ? (
+                                  <>
+                                    {importedSandstormIds.length > 0 && (
+                                      <optgroup label="Imported / Saved Sandstorm FX">
+                                        {importedSandstormIds.map((id) => (
+                                          <option key={id} value={id}>
+                                            {id}
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                    <optgroup label="Sandstorm Core Presets">
+                                      {SANDSTORM_CORE_PRESETS.map((sp) => (
+                                        <option key={sp} value={sp}>
+                                          {sp}
                                         </option>
                                       ))}
                                     </optgroup>

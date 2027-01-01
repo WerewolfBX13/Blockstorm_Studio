@@ -43,6 +43,8 @@ import {
   DEFAULT_BLOCK_COLLIDERS,
   DEFAULT_ENTITY_COLLIDERS,
 } from './particleKinematics';
+import { detectImportEditorMode } from '../utils/jsonImportDetect';
+import { sampleVariedParticleColor } from '../utils/colorRamp';
 
 test('all 21 core presets and all 12 Firebreath X presets exist with valid finite parameters', () => {
   assert.equal(SANDSTORM_CORE_PRESETS.length, 21);
@@ -1145,11 +1147,13 @@ test('boundToCage applies strictly to main Sandstorm or chained Sandstorms bound
   assert.equal(impMain[0].boundToCage, false);
   assert.equal(impChildren[0].boundToCage, true, 'Main toggle must not release cage-bound chained Sandstorm');
 
-  // 3. Explicit node.boundToCage round-trips cleanly through Mod JSON export/import
-  mainFree.events.atSpawn[0].boundToCage = true;
+  // 3. Stale node.boundToCage override is stripped on import; the chain uses its own emitter.boundToCage
+  mainFree.events.atSpawn[0].boundToCage = false;
   const exported = generateSandstormModJson(mainFree);
   const parsed = parseSandstormModJson(JSON.stringify(exported));
-  assert.equal(parsed.events.atSpawn[0].boundToCage, true);
+  assert.equal(parsed.events.atSpawn[0].boundToCage, undefined);
+  const impCfg = parsed.events.atSpawn[0].importedConfig as { emitter?: { boundToCage?: boolean } };
+  assert.equal(impCfg?.emitter?.boundToCage, true);
 });
 
 test('Sandstorm spawnSource From Emitter streams chained beams from origin instead of bursting from particles', () => {
@@ -1395,6 +1399,240 @@ test('Sandstorm Skip Through hides inside box, keeps moving, and fires At Collis
   );
   assert.equal(imported.collision.hitboxBehavior, 'pass');
 });
+
+test('parseSandstormModJson preserves zero origin [0, 0, 0] instead of resetting Y to 1.5', () => {
+  const zeroOrigin = parseSandstormModJson(
+    JSON.stringify({
+      type: 'blockstorm:sandstorm_particle',
+      identifier: 'sandstorm:default_aura',
+      origin: [0, 0, 0],
+    })
+  );
+  assert.deepEqual(zeroOrigin.origin, [0, 0, 0]);
+
+  const offsetOrigin = parseSandstormModJson(
+    JSON.stringify({
+      type: 'blockstorm:sandstorm_particle',
+      identifier: 'sandstorm:default_aura_transform',
+      origin: [0, 0.25, 0],
+    })
+  );
+  assert.deepEqual(offsetOrigin.origin, [0, 0.25, 0]);
+
+  const missingOrigin = parseSandstormModJson(
+    JSON.stringify({
+      type: 'blockstorm:sandstorm_particle',
+      identifier: 'sandstorm:no_origin',
+    })
+  );
+  assert.deepEqual(missingOrigin.origin, [0, 1.5, 0]);
+});
+
+test('resolveChainedSandstormConfig uses target own boundToCage, fluid colors, particleMesh, and texture', () => {
+  const target = createInitialSandstormState();
+  target.identifier = 'sandstorm:fire_smoke';
+  target.particleMesh = 'sprite';
+  target.emitter.boundToCage = true;
+  target.fluid.primaryColor = '#9ca3af';
+  target.fluid.secondaryColor = '#4b5563';
+  target.fluid.accentColor = '#e5e7eb';
+  target.texture = {
+    ...target.texture,
+    presetId: 'dust_puff',
+    blendMode: 'alpha',
+  };
+
+  const root = createInitialSandstormState();
+  root.fluid.primaryColor = '#f97316';
+  root.emitter.boundToCage = false;
+
+  const resolved = resolveChainedSandstormConfig(
+    {
+      id: 'ev-1',
+      name: 'fire_smoke',
+      action: 'evolve',
+      preset: 'Sparkle',
+      sourceType: 'imported',
+      enabled: true,
+      delaySec: 0,
+      offsetPos: [0, 0, 0],
+      inheritedVelocity: 0,
+      scaleMultiplier: 1,
+      particleCount: 12,
+      boundToCage: false, // stale override must be ignored
+      primaryColor: '#f97316', // stale parent color must be ignored
+      secondaryColor: '#dc2626',
+      accentColor: '#fef08a',
+      importedIdentifier: 'sandstorm:fire_smoke',
+      importedConfig: target,
+    },
+    root
+  );
+
+  assert.equal(resolved.emitter.boundToCage, true);
+  assert.equal(resolved.fluid.primaryColor, '#9ca3af');
+  assert.equal(resolved.fluid.secondaryColor, '#4b5563');
+  assert.equal(resolved.fluid.accentColor, '#e5e7eb');
+  assert.equal(resolved.particleMesh, 'sprite');
+  assert.equal(resolved.texture?.presetId, 'dust_puff');
+});
+
+test('Sandstorm atLifetime honors distinct per-item triggerPoints and evolves all particles when spawnSource is particles', () => {
+  const sim = new SandstormSimulationEngine();
+  sim.reset(123);
+
+  const smoke = createInitialSandstormState();
+  smoke.identifier = 'sandstorm:smoke_target';
+  smoke.particleMesh = 'sprite';
+  smoke.fluid.primaryColor = '#6b7280';
+  smoke.fluid.secondaryColor = '#4b5563';
+  smoke.fluid.accentColor = '#9ca3af';
+  smoke.emitter.lifetime = 1.0;
+
+  const fire = createInitialSandstormState();
+  fire.identifier = 'sandstorm:fire_parent';
+  fire.particleMesh = 'metaball';
+  fire.fluid.primaryColor = '#f97316';
+  fire.emitter = {
+    ...fire.emitter,
+    burstEnabled: true,
+    burstLoop: 1,
+    burstCount: 8,
+    emissionRate: 0,
+    lifetime: 1.0,
+  };
+  fire.events = {
+    ...createEmptySandstormEvents(),
+    advanced: { expireOnContact: false, triggerOnBounceCount: 0, spawnSource: 'particles' },
+    atLifetime: [
+      {
+        id: 'spawn-early',
+        name: 'EarlySpark',
+        action: 'spawnParticle',
+        preset: 'Sparkle',
+        sourceType: 'builtin',
+        enabled: true,
+        delaySec: 0,
+        triggerPoint: 0.2,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 1,
+      },
+      {
+        id: 'evolve-late',
+        name: 'fire_smoke',
+        action: 'evolve',
+        preset: 'Dust',
+        sourceType: 'imported',
+        enabled: true,
+        delaySec: 0,
+        triggerPoint: 0.7,
+        offsetPos: [0, 0, 0],
+        inheritedVelocity: 0,
+        scaleMultiplier: 1,
+        particleCount: 1,
+        importedIdentifier: smoke.identifier,
+        importedConfig: smoke,
+      },
+    ],
+  };
+
+  const fired: { id: string; t: number }[] = [];
+  let elapsed = 0;
+  for (let i = 0; i < 16; i++) {
+    elapsed += 0.05;
+    sim.step(0.05, fire, true, 'once', {
+      onTrigger: (kind, node) => {
+        if (kind === 'atLifetime') fired.push({ id: node.id, t: elapsed });
+      },
+    });
+  }
+
+  const earlyTimes = fired.filter((f) => f.id === 'spawn-early').map((f) => f.t);
+  const lateTimes = fired.filter((f) => f.id === 'evolve-late').map((f) => f.t);
+  assert.ok(earlyTimes.length >= 8, `Expected all 8 parent particles to fire early spawn, got ${earlyTimes.length}`);
+  assert.ok(lateTimes.length >= 8, `Expected all 8 parent particles to fire late evolve, got ${lateTimes.length}`);
+  assert.ok(
+    Math.min(...earlyTimes) < Math.min(...lateTimes) - 0.25,
+    `Expected early triggerPoint (20%) to fire well before late triggerPoint (70%)`
+  );
+  assert.ok(
+    sim.particles.some((p) => {
+      const expected = sampleVariedParticleColor(
+        smoke.fluid.secondaryColor,
+        smoke.fluid.primaryColor,
+        smoke.fluid.accentColor,
+        Boolean(smoke.fluid.rainbowSprites),
+        p.id * 0.713
+      );
+      return (
+        p.particleMesh === 'sprite' &&
+        p.secondaryColor === smoke.fluid.secondaryColor &&
+        p.accentColor === smoke.fluid.accentColor &&
+        p.color === expected &&
+        p.color !== '#f97316'
+      );
+    }),
+    'Evolved particles must switch to target particleMesh and fluid color palette'
+  );
+});
+
+test('detectImportEditorMode accurately detects Sandstorm, Blockstorm VFX, Vanilla, and invalid JSON', () => {
+  assert.equal(
+    detectImportEditorMode(JSON.stringify({ type: 'blockstorm:sandstorm_particle', identifier: 'sandstorm:a' }), 'a.sandstorm.json'),
+    'sandstorm'
+  );
+  assert.equal(
+    detectImportEditorMode(JSON.stringify({ blockstorm_vfx: { preset: 'Beam' } }), 'beam.vfx.json'),
+    'blockstorm_vfx'
+  );
+  assert.equal(
+    detectImportEditorMode(JSON.stringify({ format_version: '1.10.0', particle_effect: {} }), 'fire.particle.json'),
+    'vanilla'
+  );
+  assert.equal(detectImportEditorMode('{invalid json', 'bad.json'), null);
+  assert.equal(detectImportEditorMode(JSON.stringify({ hello: 'world' }), 'unknown.json'), null);
+});
+
+test('spawnExternalSandstorm steps hybrid particles without emitting root particles when emitRoot is false', () => {
+  const sim = new SandstormSimulationEngine();
+  sim.reset(55);
+  const root = createInitialSandstormState();
+  root.emitter.emissionRate = 60;
+
+  const hybrid = createInitialSandstormState();
+  hybrid.identifier = 'sandstorm:hybrid_burst';
+  hybrid.particleMesh = 'sprite';
+  hybrid.fluid.primaryColor = '#22d3ee';
+  hybrid.fluid.secondaryColor = '#0891b2';
+  hybrid.fluid.accentColor = '#cffafe';
+  hybrid.emitter.burstEnabled = true;
+  hybrid.emitter.burstCount = 6;
+  hybrid.emitter.emissionRate = 0;
+
+  sim.spawnExternalSandstorm(hybrid, [1, 2, 3], 'test:hybrid', { isBurst: true, count: 6 });
+  sim.step(0.05, root, true, 'loop', undefined, undefined, { emitRoot: false });
+  assert.equal(sim.particles.length, 6);
+  assert.ok(
+    sim.particles.every((p) => {
+      const expected = sampleVariedParticleColor(
+        hybrid.fluid.secondaryColor,
+        hybrid.fluid.primaryColor,
+        hybrid.fluid.accentColor,
+        Boolean(hybrid.fluid.rainbowSprites),
+        p.id * 0.713
+      );
+      return (
+        p.particleMesh === 'sprite' &&
+        p.secondaryColor === hybrid.fluid.secondaryColor &&
+        p.accentColor === hybrid.fluid.accentColor &&
+        p.color === expected
+      );
+    })
+  );
+});
+
 
 
 

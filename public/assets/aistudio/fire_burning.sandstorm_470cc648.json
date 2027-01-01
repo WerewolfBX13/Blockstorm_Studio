@@ -1,0 +1,431 @@
+{
+  "format_version": "1.1.0",
+  "type": "blockstorm:sandstorm_particle",
+  "identifier": "sandstorm:fire_burning",
+  "preset": "Fire",
+  "particleMesh": "sprite",
+  "origin": [
+    0,
+    0.25,
+    0
+  ],
+  "emitter": {
+    "shape": "box",
+    "dimensions": [
+      0.8,
+      0.1,
+      0.8
+    ],
+    "boundToCage": false,
+    "cageRotation": [
+      0,
+      0,
+      0
+    ],
+    "disableAllMotion": false,
+    "flowType": "default",
+    "flowVelocity": [
+      0,
+      3,
+      0
+    ],
+    "disableParticleRotation": true,
+    "spread": 0,
+    "radialVelocity": 0.5,
+    "gravity": 3,
+    "drag": 2,
+    "truncateEnabled": false,
+    "truncateSegments": 4,
+    "turbulence": 2,
+    "swirl": 1,
+    "jitter": 0,
+    "fadeIn": 0.2,
+    "fadeOut": 0.3,
+    "particleAmount": 100,
+    "emissionRate": 50,
+    "burstEnabled": false,
+    "burstLoop": 1,
+    "burstCount": 0,
+    "pulseInterval": 0,
+    "lifetime": 1,
+    "initialSize": 0.5,
+    "endSize": 0.2,
+    "initialRotation": 0,
+    "endRotation": 0,
+    "customMesh": {
+      "direction": "right",
+      "radius": 0.28,
+      "directionLocked": false,
+      "activeSegmentIndex": 1,
+      "segments": [
+        {
+          "start": [
+            0,
+            0,
+            0
+          ],
+          "end": [
+            0.5,
+            0,
+            0
+          ],
+          "radius": 0.28,
+          "dimensions": [
+            0.56,
+            0.56,
+            0.56
+          ],
+          "pinned": true
+        },
+        {
+          "start": [
+            0.5,
+            0,
+            0
+          ],
+          "end": [
+            1,
+            0,
+            0
+          ],
+          "radius": 0.28,
+          "dimensions": [
+            0.56,
+            0.56,
+            0.56
+          ],
+          "pinned": true
+        }
+      ]
+    }
+  },
+  "fluid": {
+    "viscosity": 0.1,
+    "surfaceTension": 0.1,
+    "metaballRadius": 0.2,
+    "gooOpacity": 1,
+    "rimGlow": 3,
+    "emissive": 2.5,
+    "glitchAmount": 0,
+    "pixelate": 0,
+    "primaryColor": "#f97316",
+    "secondaryColor": "#dc2626",
+    "accentColor": "#fef08a",
+    "rainbowSprites": false
+  },
+  "collision": {
+    "stopOnCollision": true,
+    "snapToGround": false,
+    "hitboxBehavior": "splat_pool",
+    "collideWith": "both",
+    "bounceFactor": 0.45,
+    "poolSpread": 1.85,
+    "collideWithBlocks": true,
+    "collideWithEntities": true,
+    "debrisEnabled": false,
+    "debrisCount": 16,
+    "debrisGravity": -12,
+    "debrisBounce": 0.45,
+    "debrisDrag": 0.8
+  },
+  "events": {
+    "atSpawn": [],
+    "atLifetime": [
+      {
+        "id": "ss-slot-atLifetime-spawn-0",
+        "name": "Sparkle",
+        "action": "spawnParticle",
+        "preset": "Sparkle",
+        "sfxPreset": "whoosh",
+        "sourceType": "builtin",
+        "enabled": false,
+        "delaySec": 0.4,
+        "triggerPoint": 0.5,
+        "offsetPos": [
+          0,
+          0,
+          0
+        ],
+        "inheritedVelocity": 0.2,
+        "scaleMultiplier": 1,
+        "particleCount": 18,
+        "primaryColor": "#f97316",
+        "secondaryColor": "#dc2626",
+        "accentColor": "#fef08a"
+      },
+      {
+        "id": "ss-slot-atLifetime-evolve",
+        "name": "fire_smoke",
+        "action": "evolve",
+        "preset": "Fire",
+        "sfxPreset": "whoosh",
+        "sourceType": "imported",
+        "importedIdentifier": "sandstorm:fire_smoke",
+        "importedConfig": {
+          "identifier": "sandstorm:fire_smoke",
+          "isIdentifierCustom": true,
+          "activeTab": "emitter",
+          "particleMesh": "sprite",
+          "texture": {
+            "mode": "flipbook",
+            "presetId": "soft_glow",
+            "textureName": "Soft Glow (Built-in)",
+            "customDataUrl": null,
+            "tintColor": "#f59e0b",
+            "noTint": false,
+            "blendMode": "add",
+            "flipbook": {
+              "presetId": "smoke_puff",
+              "name": "Smoke Puff (Built-in)",
+              "dataUrl": null,
+              "columns": 1,
+              "rows": 6,
+              "fps": 10,
+              "stretchToLifetime": true,
+              "loop": true
+            },
+            "spritesheet": {
+              "name": "Built-in Atlas 4x4",
+              "dataUrl": null,
+              "columns": 4,
+              "rows": 4,
+              "frameIndex": 0,
+              "animateFrames": false
+            }
+          },
+          "preset": "Fire",
+          "category": "All",
+          "emitter": {
+            "shape": "box",
+            "dimensions": [
+              0.8,
+              0.1,
+              0.8
+            ],
+            "boundToCage": false,
+            "cageRotation": [
+              0,
+              0,
+              0
+            ],
+            "disableAllMotion": false,
+            "flowType": "default",
+            "flowVelocity": [
+              0,
+              3,
+              0
+            ],
+            "disableParticleRotation": true,
+            "spread": 0,
+            "radialVelocity": 0.5,
+            "gravity": 3,
+            "drag": 2,
+            "truncateEnabled": false,
+            "truncateSegments": 4,
+            "turbulence": 2,
+            "swirl": 1,
+            "jitter": 0,
+            "fadeIn": 0.2,
+            "fadeOut": 0.3,
+            "particleAmount": 10,
+            "emissionRate": 5,
+            "burstEnabled": false,
+            "burstLoop": 1,
+            "burstCount": 0,
+            "pulseInterval": 0,
+            "lifetime": 1,
+            "initialSize": 0.5,
+            "endSize": 0.2,
+            "initialRotation": 0,
+            "endRotation": 0,
+            "customMesh": {
+              "direction": "right",
+              "radius": 0.28,
+              "directionLocked": false,
+              "activeSegmentIndex": 1,
+              "segments": [
+                {
+                  "start": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "end": [
+                    0.5,
+                    0,
+                    0
+                  ],
+                  "radius": 0.28,
+                  "dimensions": [
+                    0.56,
+                    0.56,
+                    0.56
+                  ],
+                  "pinned": true
+                },
+                {
+                  "start": [
+                    0.5,
+                    0,
+                    0
+                  ],
+                  "end": [
+                    1,
+                    0,
+                    0
+                  ],
+                  "radius": 0.28,
+                  "dimensions": [
+                    0.56,
+                    0.56,
+                    0.56
+                  ],
+                  "pinned": true
+                }
+              ]
+            }
+          },
+          "fluid": {
+            "viscosity": 0.1,
+            "surfaceTension": 0.1,
+            "metaballRadius": 0.2,
+            "gooOpacity": 1,
+            "rimGlow": 3,
+            "emissive": 2.5,
+            "glitchAmount": 0,
+            "pixelate": 0,
+            "primaryColor": "#8e8f90",
+            "secondaryColor": "#4f5154",
+            "accentColor": "#ffffff",
+            "rainbowSprites": false
+          },
+          "collision": {
+            "stopOnCollision": true,
+            "snapToGround": false,
+            "hitboxBehavior": "stop",
+            "collideWith": "both",
+            "bounceFactor": 0.45,
+            "poolSpread": 1.85,
+            "collideWithBlocks": true,
+            "collideWithEntities": true,
+            "debrisEnabled": false,
+            "debrisCount": 16,
+            "debrisGravity": -12,
+            "debrisBounce": 0.45,
+            "debrisDrag": 0.8
+          },
+          "events": {
+            "atSpawn": [],
+            "atLifetime": [],
+            "atCollision": [],
+            "atDeath": [
+              {
+                "id": "ss-slot-atDeath-evolve",
+                "name": "Smoke",
+                "action": "evolve",
+                "preset": "Smoke",
+                "sfxPreset": "whoosh",
+                "sourceType": "particle",
+                "enabled": false,
+                "delaySec": 0,
+                "offsetPos": [
+                  0,
+                  0,
+                  0
+                ],
+                "inheritedVelocity": 0.2,
+                "scaleMultiplier": 1,
+                "particleCount": 18,
+                "primaryColor": "#f97316",
+                "secondaryColor": "#dc2626",
+                "accentColor": "#fef08a"
+              }
+            ],
+            "advanced": {
+              "expireOnContact": false,
+              "triggerOnBounceCount": 0,
+              "spawnSource": "emitter"
+            }
+          },
+          "origin": [
+            0,
+            0.25,
+            0
+          ],
+          "exportFormat": "mod_json",
+          "showEmitterWireframe": true
+        },
+        "enabled": true,
+        "delaySec": 0.4,
+        "triggerPoint": 0.5,
+        "offsetPos": [
+          0,
+          0,
+          0
+        ],
+        "inheritedVelocity": 0.2,
+        "scaleMultiplier": 1,
+        "particleCount": 18,
+        "primaryColor": "#f97316",
+        "secondaryColor": "#dc2626",
+        "accentColor": "#fef08a"
+      }
+    ],
+    "atCollision": [],
+    "atDeath": [
+      {
+        "id": "ss-slot-atDeath-evolve",
+        "name": "Smoke",
+        "action": "evolve",
+        "preset": "Smoke",
+        "sfxPreset": "whoosh",
+        "sourceType": "particle",
+        "enabled": false,
+        "delaySec": 0,
+        "offsetPos": [
+          0,
+          0,
+          0
+        ],
+        "inheritedVelocity": 0.2,
+        "scaleMultiplier": 1,
+        "particleCount": 18,
+        "primaryColor": "#f97316",
+        "secondaryColor": "#dc2626",
+        "accentColor": "#fef08a"
+      }
+    ],
+    "advanced": {
+      "expireOnContact": false,
+      "triggerOnBounceCount": 0,
+      "spawnSource": "particles"
+    }
+  },
+  "texture": {
+    "mode": "flipbook",
+    "presetId": "fire",
+    "textureName": "Fire (Built-in)",
+    "customDataUrl": null,
+    "tintColor": "#f59e0b",
+    "noTint": false,
+    "blendMode": "add",
+    "flipbook": {
+      "presetId": "geyser_fire",
+      "name": "Geyser Fire (Built-in)",
+      "dataUrl": null,
+      "columns": 1,
+      "rows": 3,
+      "fps": 12,
+      "stretchToLifetime": true,
+      "loop": true
+    },
+    "spritesheet": {
+      "name": "Built-in Atlas 4x4",
+      "dataUrl": null,
+      "columns": 4,
+      "rows": 4,
+      "frameIndex": 0,
+      "animateFrames": false
+    }
+  }
+}

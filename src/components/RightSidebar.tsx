@@ -16,6 +16,7 @@ interface RightSidebarProps {
   particleLibrary: Record<string, ParticleProjectState>;
   onChangeState: (updater: (prev: ParticleProjectState) => ParticleProjectState) => void;
   onImportParticle: (loaded: ParticleProjectState) => void;
+  onImportAnyJson?: (rawText: string, filename?: string) => string | null;
   onSaveJson: () => void;
   onOpenJsonModal: () => void;
   isRecordingPreview: boolean;
@@ -33,6 +34,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   particleLibrary,
   onChangeState,
   onImportParticle,
+  onImportAnyJson,
   onSaveJson,
   onOpenJsonModal,
   isRecordingPreview,
@@ -68,6 +70,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     reader.onload = () => {
       try {
         const text = typeof reader.result === 'string' ? reader.result : '';
+        if (onImportAnyJson) {
+          const errMsg = onImportAnyJson(text, file.name);
+          if (errMsg) setImportError(errMsg);
+          return;
+        }
         const parsed = parseSnowstormJson(text, {
           fallbackFilename: file.name,
           library: particleLibrary,
@@ -91,7 +98,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       <input
         ref={particleJsonInputRef}
         type="file"
-        accept=".json,.particle.json,application/json"
+        accept=".json,.particle.json,.vfx.json,.sandstorm.json,application/json"
         className="hidden"
         aria-hidden="true"
         onChange={handleParticleJsonUpload}
