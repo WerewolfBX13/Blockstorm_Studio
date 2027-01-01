@@ -7,9 +7,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "vite build",
+    "stage:assets": "node scripts/stage-desktop-assets.mjs",
+    "build": "node scripts/stage-desktop-assets.mjs && vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist desktop-assets server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

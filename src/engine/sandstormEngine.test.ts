@@ -1632,7 +1632,42 @@ test('spawnExternalSandstorm steps hybrid particles without emitting root partic
     })
   );
 });
+test('stageDesktopAssets materializes all built-in sprites and examples into desktop-assets/ for Electron install folder', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const os = await import('node:os');
+  const { stageDesktopAssets } = await import('../../scripts/stage-desktop-assets.mjs');
 
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bs-desktop-assets-'));
+  try {
+    fs.cpSync(path.resolve('src/assets'), path.join(tmpRoot, 'src/assets'), { recursive: true });
+    if (fs.existsSync('examples')) {
+      fs.cpSync(path.resolve('examples'), path.join(tmpRoot, 'examples'), { recursive: true });
+    }
 
+    const res = stageDesktopAssets(tmpRoot);
+    assert.ok(res.count >= 35, `Expected all built-in sprites and examples, got ${res.count}`);
 
+    const pngSig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    for (const st of BUILTIN_STATIC_TEXTURES) {
+      const f = path.join(res.singleDir, `${st.id}.png`);
+      assert.ok(fs.existsSync(f), `Missing staged single sprite: ${st.id}.png`);
+      assert.ok(fs.readFileSync(f).subarray(0, 8).equals(pngSig), `Invalid PNG header for single/${st.id}.png`);
+    }
+    for (const fb of BUILTIN_FLIPBOOK_TEXTURES) {
+      const f = path.join(res.flipbookDir, `${fb.id}.png`);
+      assert.ok(fs.existsSync(f), `Missing staged flipbook sprite: ${fb.id}.png`);
+      assert.ok(fs.readFileSync(f).subarray(0, 8).equals(pngSig), `Invalid PNG header for flipbook/${fb.id}.png`);
+    }
 
+    const ebConfig = fs.readFileSync(path.resolve('electron-builder.yml'), 'utf8');
+    assert.ok(ebConfig.includes('extraFiles:'));
+    assert.ok(ebConfig.includes('from: desktop-assets'));
+    assert.ok(ebConfig.includes('to: assets'));
+
+    const mainCjs = fs.readFileSync(path.resolve('electron/main.cjs'), 'utf8');
+    assert.ok(mainCjs.includes('ensureDesktopAssetsFolder'));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

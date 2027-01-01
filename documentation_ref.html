@@ -1,0 +1,1604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blockstorm Studio — Technical &amp; User Documentation</title>
+  <meta
+    name="description"
+    content="Complete technical and workflow reference for Blockstorm Studio: Vanilla Particles, Blockstorm 3D Shader VFX, Sandstorm Fluid Physics, Hybrid Events, and Desktop Assets."
+  />
+  <link rel="icon" type="image/png" href="src/assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --bs-canvas: #0e1116;
+      --bs-surface: #151a22;
+      --bs-surface-elevated: #1a202b;
+      --bs-surface-deep: #0a0d12;
+      --bs-blue: #38bdf8;
+      --bs-blue-strong: #0ea5e9;
+      --bs-blue-deep: #0284c7;
+      --bs-blue-soft: #bae6fd;
+      --bs-blue-tint: rgba(56, 189, 248, 0.08);
+      --bs-blue-border: rgba(56, 189, 248, 0.24);
+      --bs-text: #f1f5f9;
+      --bs-text-muted: #94a3b8;
+      --bs-text-subtle: #64748b;
+      --bs-border: rgba(255, 255, 255, 0.09);
+      --bs-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --bs-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --bs-sidebar-w: 296px;
+      --bs-radius-lg: 10px;
+      --bs-radius-md: 6px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(900px 420px at 78% -60px, rgba(14, 165, 233, 0.11), transparent 70%),
+        var(--bs-canvas);
+      color: var(--bs-text);
+      font-family: var(--bs-font-sans);
+      font-size: 15px;
+      line-height: 1.65;
+      display: flex;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: var(--bs-surface-deep);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #273244;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #38bdf8;
+    }
+
+    /* Sidebar Navigation */
+    aside.toc {
+      width: var(--bs-sidebar-w);
+      height: 100vh;
+      position: fixed;
+      top: 0;
+      left: 0;
+      background: var(--bs-surface);
+      border-right: 1px solid var(--bs-blue-border);
+      padding: 20px 16px 28px;
+      overflow-y: auto;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--bs-border);
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: var(--bs-radius-md);
+      background: var(--bs-surface-deep);
+      border: 1px solid var(--bs-blue-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .brand-icon img {
+      width: 26px;
+      height: 26px;
+      object-fit: contain;
+      image-rendering: pixelated;
+    }
+
+    .brand-name {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: #fff;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      font-size: 0.74rem;
+      color: var(--bs-blue);
+      font-weight: 500;
+    }
+
+    .nav-search {
+      width: 100%;
+      padding: 9px 12px;
+      background: var(--bs-surface-deep);
+      border: 1px solid var(--bs-border);
+      border-radius: var(--bs-radius-md);
+      color: var(--bs-text);
+      font-family: var(--bs-font-mono);
+      font-size: 0.78rem;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .nav-search:focus {
+      border-color: var(--bs-blue);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.16);
+    }
+
+    .nav-search::placeholder {
+      color: var(--bs-text-subtle);
+    }
+
+    .toc-group h3 {
+      margin: 14px 0 6px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--bs-blue);
+      letter-spacing: 0.04em;
+      padding: 0 8px;
+    }
+
+    .toc-group ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .toc-group a {
+      display: block;
+      padding: 6px 10px;
+      border-radius: var(--bs-radius-md);
+      font-size: 0.84rem;
+      color: var(--bs-text-muted);
+      text-decoration: none;
+      border: 1px solid transparent;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .toc-group a:hover {
+      color: #fff;
+      background: var(--bs-surface-elevated);
+    }
+
+    .toc-group a.active {
+      color: var(--bs-blue-soft);
+      background: var(--bs-blue-tint);
+      border-color: var(--bs-blue-border);
+      font-weight: 600;
+    }
+
+    .toc-actions {
+      display: flex;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--bs-border);
+      margin-top: auto;
+    }
+
+    .btn-ghost {
+      flex: 1;
+      padding: 7px 10px;
+      border-radius: var(--bs-radius-md);
+      background: var(--bs-surface-deep);
+      border: 1px solid var(--bs-border);
+      color: var(--bs-text-muted);
+      font-family: var(--bs-font-sans);
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-ghost:hover {
+      color: #fff;
+      border-color: var(--bs-blue-border);
+    }
+
+    .btn-ghost:focus-visible,
+    .filter-tab:focus-visible,
+    .copy-btn:focus-visible,
+    .mobile-menu-btn:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--bs-blue);
+      outline-offset: 2px;
+    }
+
+    /* Mobile Header Bar (only < 992px) */
+    .mobile-bar {
+      display: none;
+      position: sticky;
+      top: 0;
+      z-index: 45;
+      background: rgba(21, 26, 34, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--bs-blue-border);
+      padding: 10px 16px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .mobile-menu-btn {
+      padding: 7px 12px;
+      border-radius: var(--bs-radius-md);
+      background: var(--bs-blue-tint);
+      border: 1px solid var(--bs-blue-border);
+      color: var(--bs-blue-soft);
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* Main Document Container */
+    main {
+      margin-left: var(--bs-sidebar-w);
+      width: calc(100% - var(--bs-sidebar-w));
+      max-width: 1120px;
+      padding: 44px 52px 84px;
+    }
+
+    /* Hero */
+    header.hero {
+      padding-bottom: 28px;
+      margin-bottom: 36px;
+      border-bottom: 1px solid var(--bs-border);
+    }
+
+    .hero-kicker {
+      margin: 0 0 8px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--bs-blue);
+      letter-spacing: 0.02em;
+    }
+
+    header.hero h1 {
+      margin: 0 0 12px;
+      font-size: clamp(2.1rem, 3.6vw, 3.1rem);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      line-height: 1.12;
+      color: #ffffff;
+      text-wrap: balance;
+    }
+
+    header.hero h1 span {
+      color: var(--bs-blue);
+    }
+
+    .hero-lead {
+      margin: 0 0 16px;
+      max-width: 72ch;
+      color: var(--bs-text-muted);
+      font-size: 0.98rem;
+    }
+
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      font-size: 0.8rem;
+      font-family: var(--bs-font-mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--bs-text-muted);
+      margin-bottom: 20px;
+    }
+
+    .meta-strip strong {
+      color: var(--bs-blue-soft);
+      font-weight: 600;
+    }
+
+    .meta-sep {
+      color: var(--bs-text-subtle);
+      user-select: none;
+    }
+
+    /* Interactive System Filter Segmented Bar */
+    .filter-bar {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      background: var(--bs-surface);
+      border: 1px solid var(--bs-border);
+      border-radius: var(--bs-radius-md);
+    }
+
+    .filter-tab {
+      padding: 7px 14px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--bs-text-muted);
+      font-family: var(--bs-font-sans);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .filter-tab:hover {
+      color: #fff;
+    }
+
+    .filter-tab[aria-pressed='true'] {
+      background: var(--bs-blue-strong);
+      color: #06121c;
+      border-color: var(--bs-blue);
+    }
+
+    /* Sections */
+    section.doc-section {
+      margin-bottom: 48px;
+      scroll-margin-top: 24px;
+    }
+
+    section.doc-section.dimmed {
+      opacity: 0.35;
+      transition: opacity 0.2s ease;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 18px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--bs-blue-border);
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: #fff;
+    }
+
+    .section-head h2 .num {
+      color: var(--bs-blue);
+      font-family: var(--bs-font-mono);
+      font-variant-numeric: tabular-nums;
+      margin-right: 8px;
+    }
+
+    .section-scope {
+      font-size: 0.78rem;
+      font-family: var(--bs-font-mono);
+      color: var(--bs-blue);
+      white-space: nowrap;
+    }
+
+    /* Cards & Layout Grids */
+    .card {
+      background: var(--bs-surface);
+      border: 1px solid var(--bs-border);
+      border-radius: var(--bs-radius-lg);
+      padding: 22px 24px;
+      margin-bottom: 18px;
+    }
+
+    .card.highlight {
+      background: linear-gradient(180deg, rgba(14, 165, 233, 0.08), var(--bs-surface) 80%);
+      border-color: var(--bs-blue-border);
+    }
+
+    .card h3 {
+      margin: 0 0 10px;
+      font-size: 1.04rem;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .card p {
+      margin: 0 0 12px;
+      color: var(--bs-text-muted);
+      font-size: 0.92rem;
+    }
+
+    .card p:last-child {
+      margin-bottom: 0;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .sub-tile {
+      background: var(--bs-surface-deep);
+      border: 1px solid var(--bs-border);
+      border-radius: var(--bs-radius-md);
+      padding: 14px 16px;
+    }
+
+    .sub-tile.blue-tint {
+      border-color: var(--bs-blue-border);
+      background: rgba(14, 165, 233, 0.06);
+    }
+
+    .tile-kicker {
+      font-family: var(--bs-font-mono);
+      font-size: 0.74rem;
+      color: var(--bs-blue);
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+
+    .tile-title {
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 6px;
+    }
+
+    .tile-desc {
+      font-size: 0.84rem;
+      color: var(--bs-text-muted);
+      margin: 0;
+    }
+
+    /* Callouts (hairline all-around, no thick left bar) */
+    .callout {
+      background: rgba(14, 165, 233, 0.06);
+      border: 1px solid var(--bs-blue-border);
+      border-radius: var(--bs-radius-md);
+      padding: 14px 18px;
+      margin: 16px 0;
+      font-size: 0.89rem;
+      color: var(--bs-text);
+    }
+
+    .callout-label {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--bs-blue);
+      margin-bottom: 4px;
+      font-family: var(--bs-font-mono);
+    }
+
+    /* Details Accordions */
+    details {
+      background: var(--bs-surface);
+      border: 1px solid var(--bs-border);
+      border-radius: var(--bs-radius-lg);
+      margin-bottom: 14px;
+      overflow: hidden;
+      transition: border-color 0.15s ease;
+    }
+
+    details:hover {
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    details[open] {
+      border-color: var(--bs-blue-border);
+    }
+
+    summary {
+      padding: 15px 20px;
+      background: var(--bs-surface-elevated);
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 0.96rem;
+      color: #fff;
+      user-select: none;
+    }
+
+    summary::-webkit-details-marker {
+      display: none;
+    }
+
+    summary::after {
+      content: '+';
+      color: var(--bs-blue);
+      font-family: var(--bs-font-mono);
+      font-size: 1.25rem;
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    details[open] summary {
+      border-bottom: 1px solid var(--bs-border);
+    }
+
+    details[open] summary::after {
+      content: '−';
+    }
+
+    .details-body {
+      padding: 20px 22px;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--bs-border);
+      border-radius: var(--bs-radius-md);
+      margin: 12px 0;
+    }
+
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    table.data-table th {
+      text-align: left;
+      padding: 10px 14px;
+      background: var(--bs-surface-deep);
+      color: var(--bs-blue-soft);
+      border-bottom: 1px solid var(--bs-blue-border);
+      font-family: var(--bs-font-mono);
+      font-size: 0.76rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    table.data-table td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--bs-border);
+      color: var(--bs-text-muted);
+      vertical-align: top;
+    }
+
+    table.data-table td strong {
+      color: #fff;
+    }
+
+    table.data-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    table.data-table tr:hover td {
+      background: rgba(56, 189, 248, 0.03);
+    }
+
+    /* Code & Pre Blocks */
+    code {
+      font-family: var(--bs-font-mono);
+      font-size: 0.84em;
+      background: var(--bs-surface-deep);
+      color: var(--bs-blue-soft);
+      border: 1px solid var(--bs-border);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .code-block {
+      position: relative;
+      margin: 14px 0;
+    }
+
+    pre {
+      margin: 0;
+      background: var(--bs-surface-deep);
+      border: 1px solid var(--bs-border);
+      border-radius: var(--bs-radius-md);
+      padding: 16px 18px;
+      overflow-x: auto;
+      font-family: var(--bs-font-mono);
+      font-size: 0.81rem;
+      line-height: 1.55;
+      color: #e2e8f0;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      padding: 4px 10px;
+      border-radius: 4px;
+      background: var(--bs-surface-elevated);
+      border: 1px solid var(--bs-border);
+      color: var(--bs-text-muted);
+      font-family: var(--bs-font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .copy-btn:hover {
+      color: #fff;
+      border-color: var(--bs-blue);
+    }
+
+    .key-cap {
+      display: inline-block;
+      background: var(--bs-surface-deep);
+      border: 1px solid var(--bs-blue-border);
+      color: var(--bs-blue-soft);
+      font-family: var(--bs-font-mono);
+      font-size: 0.76rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+
+    /* Sprite Preview Gallery */
+    .sprite-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      gap: 10px;
+      margin: 14px 0;
+    }
+
+    .sprite-card {
+      background: var(--bs-surface-deep);
+      border: 1px solid var(--bs-border);
+      border-radius: var(--bs-radius-md);
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      text-align: center;
+    }
+
+    .sprite-thumb {
+      width: 48px;
+      height: 48px;
+      background: repeating-conic-gradient(#171c25 0% 25%, #11151d 0% 50%) 50% / 12px 12px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .sprite-thumb img {
+      width: 40px;
+      height: 40px;
+      object-fit: contain;
+      image-rendering: pixelated;
+    }
+
+    .sprite-thumb img.flipbook-frame {
+      width: 42px;
+      height: 42px;
+      object-fit: cover;
+      object-position: top center;
+    }
+
+    .sprite-thumb.fallback {
+      color: var(--bs-blue);
+      font-family: var(--bs-font-mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+    }
+
+    .sprite-name {
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--bs-text);
+      line-height: 1.2;
+    }
+
+    .sprite-meta {
+      font-size: 0.68rem;
+      font-family: var(--bs-font-mono);
+      color: var(--bs-text-subtle);
+    }
+
+    /* Footer */
+    footer.doc-footer {
+      margin-top: 56px;
+      padding-top: 22px;
+      border-top: 1px solid var(--bs-border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.82rem;
+      color: var(--bs-text-subtle);
+    }
+
+    footer.doc-footer a {
+      color: var(--bs-blue);
+      text-decoration: none;
+    }
+    footer.doc-footer a:hover {
+      text-decoration: underline;
+    }
+
+    /* Responsive */
+    @media (max-width: 992px) {
+      body {
+        flex-direction: column;
+      }
+      .mobile-bar {
+        display: flex;
+      }
+      aside.toc {
+        position: relative;
+        width: 100%;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--bs-blue-border);
+        display: none;
+      }
+      aside.toc.open {
+        display: flex;
+      }
+      main {
+        margin-left: 0;
+        width: 100%;
+        padding: 28px 20px 64px;
+      }
+      .grid-2, .grid-3, .grid-4 {
+        grid-template-columns: 1fr;
+      }
+      .section-head {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Mobile Top Strip -->
+  <div class="mobile-bar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <img src="src/assets/icon.png" alt="Blockstorm Studio" style="width:24px;height:24px;border-radius:4px;image-rendering:pixelated;" onerror="this.style.display='none'" />
+      <strong style="font-size:0.95rem;color:#fff;">Blockstorm Docs</strong>
+    </div>
+    <button type="button" class="mobile-menu-btn" id="mobileTocBtn" aria-expanded="false" aria-controls="docSidebar">
+      Sections
+    </button>
+  </div>
+
+  <!-- Sidebar TOC -->
+  <aside class="toc" id="docSidebar" aria-label="Documentation Navigation">
+    <div class="brand-row">
+      <div class="brand-icon">
+        <img src="src/assets/icon.png" alt="Blockstorm Studio" onerror="this.parentElement.textContent='BS'" />
+      </div>
+      <div>
+        <div class="brand-name">Blockstorm Studio</div>
+        <div class="brand-sub">Engineering &amp; Artist Reference</div>
+      </div>
+    </div>
+
+    <label for="navFilter" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);">Filter documentation sections</label>
+    <input
+      type="search"
+      class="nav-search"
+      id="navFilter"
+      placeholder="Filter sections (e.g. sandstorm, assets)..."
+    />
+
+    <nav id="navTree">
+      <div class="toc-group">
+        <h3>01. Architecture</h3>
+        <ul>
+          <li><a href="#sec-overview">Three-Engine Workspace</a></li>
+          <li><a href="#sec-autodetect">Smart Cross-Format Import</a></li>
+        </ul>
+      </div>
+
+      <div class="toc-group">
+        <h3>02. Viewport &amp; Controls</h3>
+        <ul>
+          <li><a href="#sec-controls">Input, Views &amp; Slow-Mo</a></li>
+          <li><a href="#sec-environments">Colliders &amp; Mob Hitboxes</a></li>
+        </ul>
+      </div>
+
+      <div class="toc-group">
+        <h3>03. Vanilla Particles</h3>
+        <ul>
+          <li><a href="#sec-vanilla">43 Presets &amp; Custom Directions</a></li>
+          <li><a href="#sec-vanilla-schema">Bedrock Snowstorm 1.10.0</a></li>
+        </ul>
+      </div>
+
+      <div class="toc-group">
+        <h3>04. Blockstorm VFX</h3>
+        <ul>
+          <li><a href="#sec-vfx">147 Procedural Shader VFX</a></li>
+          <li><a href="#sec-neoforge">NeoForge 1.21.1 Mod Generator</a></li>
+        </ul>
+      </div>
+
+      <div class="toc-group">
+        <h3>05. Sandstorm Physics</h3>
+        <ul>
+          <li><a href="#sec-sandstorm">Metaballs, Sprites &amp; Shapes</a></li>
+          <li><a href="#sec-sandstorm-collision">Collision &amp; Skip Through</a></li>
+        </ul>
+      </div>
+
+      <div class="toc-group">
+        <h3>06. Hybrid Events</h3>
+        <ul>
+          <li><a href="#sec-events">Trigger Points &amp; Spawn Another</a></li>
+          <li><a href="#sec-hybrid-bridge">Cross-Editor Viewport Bridging</a></li>
+        </ul>
+      </div>
+
+      <div class="toc-group">
+        <h3>07. Sprites &amp; Textures</h3>
+        <ul>
+          <li><a href="#sec-sprites">15 Single + 18 Flipbook Library</a></li>
+          <li><a href="#sec-flipbook-parser">16x?? Parser &amp; Custom Sheets</a></li>
+        </ul>
+      </div>
+
+      <div class="toc-group">
+        <h3>08. Desktop Assets</h3>
+        <ul>
+          <li><a href="#sec-desktop-assets">Installation assets/ Folder</a></li>
+          <li><a href="#sec-mobile-storage">Android &amp; iOS Storage Paths</a></li>
+        </ul>
+      </div>
+
+      <div class="toc-group">
+        <h3>09. Settings &amp; Builds</h3>
+        <ul>
+          <li><a href="#sec-settings">Global Overrides &amp; Unlock</a></li>
+          <li><a href="#sec-ci">Build Commands &amp; Installers</a></li>
+        </ul>
+      </div>
+    </nav>
+
+    <div class="toc-actions">
+      <button type="button" class="btn-ghost" id="expandAllBtn">Expand All</button>
+      <button type="button" class="btn-ghost" id="collapseAllBtn">Collapse All</button>
+    </div>
+  </aside>
+
+  <!-- Main Content -->
+  <main>
+    <header class="hero">
+      <p class="hero-kicker">Blockstorm Studio · Technical &amp; Creator Specification</p>
+      <h1>Offline <span>3D Particle</span>, Shader VFX &amp; Fluid Designer</h1>
+      <p class="hero-lead">
+        Design, simulate, chain, and export particle systems for Minecraft Bedrock, Blockbench / Snowstorm, and Java Edition mods inside one hardware-accelerated Three.js workspace.
+      </p>
+      <div class="meta-strip">
+        <span><strong>3</strong> Integrated Editors</span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span><strong>223</strong> Built-in Presets (43 Vanilla / 147 VFX / 33 Sandstorm)</span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span><strong>33</strong> Built-in Sprites &amp; Flipbooks</span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span>Web · Desktop · Android · iOS</span>
+      </div>
+
+      <div class="filter-bar" role="group" aria-label="Filter documentation by editor mode">
+        <button type="button" class="filter-tab" data-filter="all" aria-pressed="true">All Systems</button>
+        <button type="button" class="filter-tab" data-filter="vanilla" aria-pressed="false">Vanilla Editor</button>
+        <button type="button" class="filter-tab" data-filter="vfx" aria-pressed="false">Blockstorm VFX</button>
+        <button type="button" class="filter-tab" data-filter="sandstorm" aria-pressed="false">Sandstorm Physics</button>
+        <button type="button" class="filter-tab" data-filter="platform" aria-pressed="false">Assets &amp; Builds</button>
+      </div>
+    </header>
+
+    <!-- 01. ARCHITECTURE -->
+    <section class="doc-section" id="sec-overview" data-scope="all vanilla vfx sandstorm">
+      <div class="section-head">
+        <h2><span class="num">01.</span>Three-Engine Workspace Architecture</h2>
+        <span class="section-scope">src/App.tsx · TopBar.tsx</span>
+      </div>
+
+      <div class="grid-3">
+        <div class="sub-tile blue-tint">
+          <div class="tile-kicker">.particle.json · Snowstorm 1.10.0</div>
+          <div class="tile-title">Vanilla Particle Editor</div>
+          <p class="tile-desc">
+            43 procedural Flow Presets, 12 Advanced Flow vectors, 20 Custom Direction flags, Color Ramps, Debris collisions, and multi-target Java/Bedrock notes.
+          </p>
+        </div>
+        <div class="sub-tile">
+          <div class="tile-kicker">.vfx.json · NeoForge 1.21.1</div>
+          <div class="tile-title">Blockstorm VFX Editor</div>
+          <p class="tile-desc">
+            147 GLSL mesh shader effects with Pixelate UV snapping, Cel Dissolve, HDR UnrealBloom, Orbit Directions, Raycast hitboxes, and full Mod ZIP export.
+          </p>
+        </div>
+        <div class="sub-tile">
+          <div class="tile-kicker">.sandstorm.json · Dual Export</div>
+          <div class="tile-title">Sandstorm Particle Editor</div>
+          <p class="tile-desc">
+            21 Core + 12 Firebreath X presets blending real-time Metaball viscous fluid shaders with Sprite flipbooks, Custom 3D Mesh spines, and chained particle trees.
+          </p>
+        </div>
+      </div>
+
+      <div class="card" id="sec-autodetect" style="margin-top:18px;">
+        <h3>Smart Cross-Format JSON Auto-Switch</h3>
+        <p>
+          Every Right Sidebar import button accepts <code>.json</code>, <code>.particle.json</code>, <code>.vfx.json</code>, and <code>.sandstorm.json</code>. Upon file selection, <code>detectImportEditorMode()</code> inspects the JSON schema keys before routing to the right parser and automatically switches the active editor workspace.
+        </p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Schema Signature</th>
+                <th>Detected Mode</th>
+                <th>Parser Route</th>
+                <th>Library Registration</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>type: "blockstorm:sandstorm_particle"</code> or <code>sandstorm</code> keys</td>
+                <td><strong>Sandstorm Editor</strong></td>
+                <td><code>parseSandstormModJson()</code></td>
+                <td>Stored in <code>sandstormLibrary</code> by identifier</td>
+              </tr>
+              <tr>
+                <td><code>blockstorm_vfx</code> wrapper or <code>shader / preset</code> schema</td>
+                <td><strong>Blockstorm VFX Editor</strong></td>
+                <td><code>parseVfxJson()</code></td>
+                <td>Stored in <code>vfxLibrary</code> by identifier</td>
+              </tr>
+              <tr>
+                <td><code>format_version: "1.10.0"</code> + <code>particle_effect</code></td>
+                <td><strong>Vanilla Particle Editor</strong></td>
+                <td><code>parseSnowstormJson()</code></td>
+                <td>Stored in <code>particleLibrary</code> by identifier</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02. VIEWPORT & CONTROLS -->
+    <section class="doc-section" id="sec-controls" data-scope="all vanilla vfx sandstorm">
+      <div class="section-head">
+        <h2><span class="num">02.</span>3D Viewport, Gizmo &amp; Input Controls</h2>
+        <span class="section-scope">Viewport3D.tsx · mobileLayout.ts</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Viewport Controls &amp; Shortcuts</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Input</th><th>Behavior</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><span class="key-cap">Left Drag</span></td><td>Orbit 3D camera around the particle anchor</td></tr>
+                <tr><td><span class="key-cap">Right / Two-Finger Drag</span></td><td>Pan camera focus across X/Y/Z space</td></tr>
+                <tr><td><span class="key-cap">Scroll / Pinch</span></td><td>Zoom viewport camera</td></tr>
+                <tr><td><span class="key-cap">S</span> or <span class="key-cap">Double-Tap</span></td><td>Toggle <code>0.25x</code> Slow-Motion inspection mode</td></tr>
+                <tr><td><span class="key-cap">Gizmo Toggle</span></td><td>Attach 3D translate handles to move emitter origin or Custom Mesh spines</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" id="sec-environments">
+          <h3>7 Camera Layouts &amp; Collision Sandboxes</h3>
+          <p>
+            Switch between <strong>Default</strong>, <strong>Quad View</strong>, <strong>Front/Right</strong>, <strong>Front/Left</strong>, <strong>Back/Right</strong>, <strong>Back/Left</strong>, and <strong>Bottom/Up</strong> orthographic/perspective panes at any time.
+          </p>
+          <div class="grid-2" style="margin-top:10px;">
+            <div class="sub-tile">
+              <div class="tile-kicker">Block Environments</div>
+              <p class="tile-desc"><code>Ground</code>, <code>Hollow 4x4</code> enclosed room, <code>Hollow 8x8</code> arena, and <code>Obstacles</code> multi-height pillars.</p>
+            </div>
+            <div class="sub-tile">
+              <div class="tile-kicker">Entity Hitboxes</div>
+              <p class="tile-desc">Test collision bounces, Splat Pools, and At Collision triggers against <code>None</code>, <code>Steve</code>, <code>Warden</code>, or <code>Enderman</code>.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout">
+        <span class="callout-label">Responsive Ergonomics</span>
+        Desktop (`>= 1024px`) presents a 3-column studio layout (Controls Sidebar · 3D Viewport · Texture/Export Sidebar). Tablet and landscape mobile devices use a compact split-panel inspector, while narrow portrait screens switch cleanly between Controls, 3D View, and Export tabs without horizontal overflow.
+      </div>
+    </section>
+
+    <!-- 03. VANILLA PARTICLE ENGINE -->
+    <section class="doc-section" id="sec-vanilla" data-scope="vanilla">
+      <div class="section-head">
+        <h2><span class="num">03.</span>Vanilla Particle Editor</h2>
+        <span class="section-scope">src/engine/presets.ts · particleKinematics.ts</span>
+      </div>
+
+      <details open>
+        <summary>43 Flow Presets, 12 Advanced Flows &amp; 20 Custom Directions</summary>
+        <div class="details-body">
+          <p style="color:var(--bs-text-muted);margin-top:0;">
+            Organize Vanilla emitters across five tabbed panels—<strong>Flow</strong>, <strong>Speed</strong>, <strong>Physics</strong>, <strong>Events</strong>, and <strong>Location</strong>.
+          </p>
+          <div class="grid-2">
+            <div>
+              <h4 style="margin:0 0 8px;color:#fff;font-size:0.9rem;">Advanced Particle Flow Modes (12)</h4>
+              <p style="color:var(--bs-text-muted);font-size:0.86rem;">
+                <code>All Directions (XYZ)</code>, <code>4-Axis (XYZ)</code>, <code>Reverse 4-Axis (XYZ)</code>, <code>Up &amp; Down (Z)</code>, <code>Left &amp; Right (X)</code>, <code>Forwards &amp; Backwards</code>, <code>Forwards</code>, <code>Backwards</code>, <code>Dynamic Absolute (26 Directions)</code>, <code>Dynamic Cardinal (12 Directions)</code>, <code>Dynamic Default (XYZ)</code>, and <code>Scatter</code>.
+              </p>
+            </div>
+            <div>
+              <h4 style="margin:0 0 8px;color:#fff;font-size:0.9rem;">Custom Direction Vector Flags (20)</h4>
+              <p style="color:var(--bs-text-muted);font-size:0.86rem;">
+                Combine cardinal axes (<code>Up</code>, <code>Down</code>, <code>Left</code>, <code>Right</code>, <code>Front</code>, <code>Back</code>), 12 diagonal octants (e.g. <code>Right Up</code>, <code>Front Left</code>, <code>Back Down</code>), and facing-relative directions (<code>Facing Direction</code>, <code>Opposite Direction</code>) with sequential <strong>No Repeat</strong> cycling.
+              </p>
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-top:14px;">
+            <table class="data-table">
+              <thead>
+                <tr><th>Category</th><th>Included Flow Presets</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>Classic</strong></td><td><code>Sphere</code>, <code>Thorus</code>, <code>Static</code>, <code>Random</code>, <code>Scatter</code>, <code>Granulate</code>, <code>Zig-Zag</code>, <code>Expand</code>, <code>Dynamic (Default)</code>, <code>Dynamic Absolute</code></td></tr>
+                <tr><td><strong>Combat</strong></td><td><code>Beam</code>, <code>Bounce Beam</code>, <code>Railgun</code>, <code>Kamehameha Charge</code>, <code>Explosion</code>, <code>Directional Burst</code>, <code>Bullet</code>, <code>Magazine Shells</code>, <code>Suckle</code></td></tr>
+                <tr><td><strong>Elemental</strong></td><td><code>Smoke</code>, <code>Fireplace Smoke</code>, <code>Gas</code>, <code>Geyser</code>, <code>Multi Geyser (6 spots)</code>, <code>Rain</code>, <code>Wind Rain</code>, <code>Wind</code>, <code>Fire Columns</code></td></tr>
+                <tr><td><strong>Cosmic &amp; Debris</strong></td><td><code>Vortex</code>, <code>Thorus Spiral</code>, <code>Horizontal Spiral</code>, <code>Vertical Spiral</code>, <code>Whirwind Spiral</code>, <code>Sparkles</code>, <code>Sparkle Burst</code>, <code>Grind Sparkle</code>, <code>Gravitational Pull</code>, <code>Outside Inside</code>, <code>Inside Out</code>, <code>Trail</code>, <code>Splat</code>, <code>4D</code>, <code>Custom</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+
+      <details id="sec-vanilla-schema">
+        <summary>Bedrock Snowstorm 1.10.0 Export Example</summary>
+        <div class="details-body">
+          <div class="code-block">
+            <button type="button" class="copy-btn">Copy</button>
+            <pre>{
+  "format_version": "1.10.0",
+  "particle_effect": {
+    "description": {
+      "identifier": "blockstorm:vortex_orb",
+      "basic_render_parameters": {
+        "material": "particles_add",
+        "texture": "textures/particle/magic_orb"
+      }
+    },
+    "components": {
+      "minecraft:emitter_rate_steady": { "spawn_rate": 30, "max_particles": 200 },
+      "minecraft:emitter_lifetime_looping": { "active_time": 2.5, "sleep_time": 0 },
+      "minecraft:particle_lifetime_expression": { "max_lifetime": 2.5 }
+    }
+  }
+}</pre>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- 04. BLOCKSTORM VFX -->
+    <section class="doc-section" id="sec-vfx" data-scope="vfx">
+      <div class="section-head">
+        <h2><span class="num">04.</span>Blockstorm 3D Shader VFX Editor</h2>
+        <span class="section-scope">src/engine/vfxPresets.ts · VfxViewportController.ts</span>
+      </div>
+
+      <div class="card highlight">
+        <h3>147 Procedural Mesh Shaders &amp; GLSL Stylization</h3>
+        <p>
+          Unlike billboard-only particle systems, Blockstorm VFX constructs procedural 3D meshes in Three.js and renders them with custom GLSL shaders featuring deterministic UV pixelation, tri-tone elemental ramps, Fresnel rim lighting, Cel Dissolve noise, and optional UnrealBloom post-processing.
+        </p>
+        <div class="grid-4" style="margin-top:14px;">
+          <div class="sub-tile">
+            <div class="tile-kicker">Pixelate Filter</div>
+            <p class="tile-desc">Snap shader UVs to crisp screen or local voxel grids (<code>8px</code>–<code>64px</code>) without aliasing blur.</p>
+          </div>
+          <div class="sub-tile">
+            <div class="tile-kicker">Orbit Directions</div>
+            <p class="tile-desc">Drive orbiting rings, shards, and wisps in <code>Flat</code>, <code>Vertical</code>, <code>Tilted</code>, or <code>Chaotic</code> planes.</p>
+          </div>
+          <div class="sub-tile">
+            <div class="tile-kicker">Stylized Puffs &amp; Fade</div>
+            <p class="tile-desc">Auto-proportioned puff lifetimes (<code>25%</code> duration) + 5 distinct <code>fadeStyle</code> envelope curves.</p>
+          </div>
+          <div class="sub-tile">
+            <div class="tile-kicker">Hitbox Raycast</div>
+            <p class="tile-desc"><code>Stop</code>, <code>Hollow</code>, <code>Skip Through</code>, <code>Bounce</code>, and <code>Pass</code> beam/projectile obstruction checks.</p>
+          </div>
+        </div>
+      </div>
+
+      <details id="sec-neoforge">
+        <summary>NeoForge 1.21.1 Full Mod Generator (.zip)</summary>
+        <div class="details-body">
+          <p style="color:var(--bs-text-muted);margin-top:0;">
+            Click <strong>Full View → NeoForge Mod ZIP</strong> in the Export modal to compile an entire build-ready <strong>NeoForge 1.21.1 (Java 21 / NeoForge 21.1.72)</strong> Gradle project via <code>generateNeoForgeModFiles()</code>:
+          </p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Generated Path</th><th>Purpose</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>build.gradle</code> &amp; <code>gradle.properties</code></td><td>Java 21 toolchain + NeoForge 21.1.72 dependency setup</td></tr>
+                <tr><td><code>src/main/resources/META-INF/neoforge.mods.toml</code></td><td>Mod metadata manifest for the Blockstorm runtime library</td></tr>
+                <tr><td><code>src/main/java/.../BlockstormVfxRuntime.java</code></td><td>Client renderer, event dispatcher, and JSON preset loader</td></tr>
+                <tr><td><code>assets/blockstorm/vfx/&lt;id&gt;.vfx.json</code></td><td>Serialized shader, geometry, color ramp, and extraSpawn definitions</td></tr>
+                <tr><td><code>assets/blockstorm/particles/&lt;id&gt;.particle.json</code></td><td>Paired Vanilla/Snowstorm emitter JSON for in-game spawning</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- 05. SANDSTORM PHYSICS -->
+    <section class="doc-section" id="sec-sandstorm" data-scope="sandstorm">
+      <div class="section-head">
+        <h2><span class="num">05.</span>Sandstorm Fluid &amp; Sprite Physics Engine</h2>
+        <span class="section-scope">src/engine/sandstormKinematics.ts · SandstormViewportController.ts</span>
+      </div>
+
+      <div class="card">
+        <h3>Dual-Mesh Pipeline: Screen-Space Metaballs &amp; Partitioned Sprite Layers</h3>
+        <p>
+          Each Sandstorm particle carries its own <code>particleMesh</code> (<code>'metaball'</code> or <code>'sprite'</code>), <code>texture</code>, and physics parameters. Per simulation frame, <code>SandstormViewportController</code> partitions active particles between the off-screen metaball goo field/depth pass and texture-grouped instanced Sprite layers (up to 10 cached GPU layers), allowing mixed-mesh evolution in the same burst.
+        </p>
+        <div class="grid-3" style="margin-top:14px;">
+          <div class="sub-tile">
+            <div class="tile-kicker">33 Presets</div>
+            <p class="tile-desc"><strong>21 Core</strong> (<code>Beam</code>, <code>Fire</code>, <code>Aura</code>, <code>Geyser</code>, <code>Hurricane</code>, <code>Splat</code>) + <strong>12 Firebreath X</strong> challenge effects.</p>
+          </div>
+          <div class="sub-tile">
+            <div class="tile-kicker">12 Emitter Shapes</div>
+            <p class="tile-desc"><code>Box</code>, <code>Sphere</code>, <code>Cone</code>, <code>Custom Mesh</code>, <code>Ring</code>, <code>Cylinder</code>, <code>Hemisphere</code>, <code>Octahedron</code>, <code>Hexagon Cylinder</code>, <code>Hexagram</code>, <code>Spiral</code>, <code>Star</code>.</p>
+          </div>
+          <div class="sub-tile">
+            <div class="tile-kicker">Flow &amp; Cage Controls</div>
+            <p class="tile-desc"><code>Default</code>, <code>Root To Tail</code>, <code>Tail To Root</code> spline flow, <code>Bound To Cage</code>, <code>Truncate Segments</code>, and free 3D Custom Mesh segments.</p>
+          </div>
+        </div>
+      </div>
+
+      <details id="sec-sandstorm-collision" open>
+        <summary>Sandstorm Hitbox Behaviors (Stop, Bounce, Splat Pool, Pass, Skip Through)</summary>
+        <div class="details-body">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Hitbox Mode</th><th>Trajectory &amp; Surface Behavior</th><th>At Collision Events</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>Stop</strong></td><td>Halts motion vector at contact point (optionally expires if <code>Expire On Contact</code> is enabled).</td><td>Fires on contact</td></tr>
+                <tr><td><strong>Bounce</strong></td><td>Reflects velocity across surface normal scaled by <code>Bounce Factor</code> and optional <code>Debris</code> burst.</td><td>Fires on bounce / bounce count</td></tr>
+                <tr><td><strong>Splat Pool</strong></td><td>Flattens onto surface and expands horizontally by <code>Pool Spread</code> (<code>1.0x</code>–<code>3.0x</code>).</td><td>Fires on surface splat</td></tr>
+                <tr><td><strong>Pass</strong></td><td>Ignores block and entity colliders without surface deflection.</td><td>Disabled</td></tr>
+                <tr><td><strong>Skip Through</strong></td><td>Projects cleanly through hitboxes without stopping or bouncing.</td><td><strong>Still triggers</strong> <code>At Collision</code> events while passing through</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- 06. HYBRID EVENTS -->
+    <section class="doc-section" id="sec-events" data-scope="all vanilla vfx sandstorm">
+      <div class="section-head">
+        <h2><span class="num">06.</span>Hybrid Events &amp; Cross-Editor Bridging</h2>
+        <span class="section-scope">SandstormLeftSidebar.tsx · particleKinematics.ts</span>
+      </div>
+
+      <div class="card highlight" id="sec-hybrid-bridge">
+        <h3>Bidirectional Cross-Editor Spawning &amp; Per-Item Trigger Points</h3>
+        <p>
+          Vanilla, Blockstorm VFX, and Sandstorm simulations share a bridged Three.js scene. Any event hook (<code>At Spawn</code>, <code>At Lifetime</code>, <code>At Collision</code>, <code>At Death</code>) can invoke <strong>Play SFX</strong>, <strong>Spawn VFX</strong> (uncapped via <code>Spawn Another</code>), or <strong>Evolve</strong> into a Vanilla, VFX, or Sandstorm target.
+        </p>
+        <div class="grid-2" style="margin-top:14px;">
+          <div class="sub-tile blue-tint">
+            <div class="tile-kicker">Independent Trigger Points</div>
+            <p class="tile-desc">
+              Under <code>At Lifetime</code>, every enabled SFX row, every <code>Spawn Another</code> particle row, and <code>Evolve</code> exposes its own dedicated <code>Trigger Point</code> slider (<code>5%</code>–<code>95%</code> of particle life).
+            </p>
+          </div>
+          <div class="sub-tile blue-tint">
+            <div class="tile-kicker">Chain Spawn Origin &amp; Own Configs</div>
+            <p class="tile-desc">
+              Switch between <code>From Emitter</code> (anchor child stream to emitter origin) and <code>From Particles</code> (every particle evolves or emits at its live position). Chained Sandstorms always retain their own <code>boundToCage</code>, colors, mesh, and textures.
+            </p>
+          </div>
+        </div>
+
+        <div class="callout" style="margin-bottom:0;">
+          <span class="callout-label">Multi-Stage Example Chain (examples/pixel_beam_1..5.sandstorm.json)</span>
+          <code>pixel_beam_1</code> evolves at lifetime into <code>pixel_beam_2</code>, which evolves into <code>pixel_beam_3</code>; stage 4 uses <code>Skip Through</code> + <code>At Collision</code> to spawn stage 5 impact rings on contact without blocking beam traversal.
+        </div>
+      </div>
+    </section>
+
+    <!-- 07. BUILT-IN SPRITES & TEXTURES -->
+    <section class="doc-section" id="sec-sprites" data-scope="all vanilla sandstorm platform">
+      <div class="section-head">
+        <h2><span class="num">07.</span>Built-In Sprites, Flipbooks &amp; Texture Tools</h2>
+        <span class="section-scope">builtinTextures.ts · flipbookParser.ts</span>
+      </div>
+
+      <div class="card">
+        <h3>Built-In Asset Previews (Single &amp; Flipbook Sprites)</h3>
+        <p>
+          Blockstorm ships with <strong>15 Built-in Single Textures</strong> (8 PNG sprites + 7 procedural vector/pixel textures) and <strong>18 Built-in Flipbook Strips</strong> (17 vertical strip PNGs + 1 4x4 <code>Energy Pulse</code> sheet), plus automatic <code>16x??</code> flipbook dimension parsing and <strong>No Tint</strong> natural color rendering.
+        </p>
+
+        <div class="sprite-grid">
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img src="src/assets/circle.png" alt="Circle sprite" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='PNG';this.remove()" /></div>
+            <div class="sprite-name">Circle</div>
+            <div class="sprite-meta">single</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img src="src/assets/crit.png" alt="Crit sprite" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='PNG';this.remove()" /></div>
+            <div class="sprite-name">Crit</div>
+            <div class="sprite-meta">single</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img src="src/assets/fire.png" alt="Fire sprite" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='PNG';this.remove()" /></div>
+            <div class="sprite-name">Fire</div>
+            <div class="sprite-meta">single</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img src="src/assets/fireplace_smoke.png" alt="Fireplace Smoke sprite" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='PNG';this.remove()" /></div>
+            <div class="sprite-name">Fireplace Smoke</div>
+            <div class="sprite-meta">single</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img src="src/assets/snowflake.png" alt="Snowflake sprite" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='PNG';this.remove()" /></div>
+            <div class="sprite-name">Snowflake</div>
+            <div class="sprite-meta">single</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img src="src/assets/soft_sparkle.png" alt="Soft Sparkle sprite" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='PNG';this.remove()" /></div>
+            <div class="sprite-name">Soft Sparkle</div>
+            <div class="sprite-meta">single</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img src="src/assets/spark.png" alt="Spark sprite" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='PNG';this.remove()" /></div>
+            <div class="sprite-name">Spark</div>
+            <div class="sprite-meta">single</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img src="src/assets/sparkle_shard.png" alt="Sparkle Shard sprite" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='PNG';this.remove()" /></div>
+            <div class="sprite-name">Sparkle Shard</div>
+            <div class="sprite-meta">single</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img class="flipbook-frame" src="src/assets/bubble.png" alt="Bubble flipbook" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='4f';this.remove()" /></div>
+            <div class="sprite-name">Bubble</div>
+            <div class="sprite-meta">flipbook · 1x4</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img class="flipbook-frame" src="src/assets/circling_flame.png" alt="Circling Flame flipbook" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='3f';this.remove()" /></div>
+            <div class="sprite-name">Circling Flame</div>
+            <div class="sprite-meta">flipbook · 1x3</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img class="flipbook-frame" src="src/assets/dust_puff.png" alt="Dust Puff flipbook" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='5f';this.remove()" /></div>
+            <div class="sprite-name">Dust Puff</div>
+            <div class="sprite-meta">flipbook · 1x5</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img class="flipbook-frame" src="src/assets/smoke_dust.png" alt="Smoke Dust flipbook" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='7f';this.remove()" /></div>
+            <div class="sprite-name">Smoke Dust</div>
+            <div class="sprite-meta">flipbook · 1x7</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img class="flipbook-frame" src="src/assets/flame.png" alt="Flame flipbook" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='3f';this.remove()" /></div>
+            <div class="sprite-name">Flame</div>
+            <div class="sprite-meta">flipbook · 1x3</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img class="flipbook-frame" src="src/assets/light_glow.png" alt="Light Glow flipbook" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='8f';this.remove()" /></div>
+            <div class="sprite-name">Light Glow</div>
+            <div class="sprite-meta">flipbook · 1x8</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img class="flipbook-frame" src="src/assets/out_in.png" alt="Out In flipbook" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='6f';this.remove()" /></div>
+            <div class="sprite-name">Out In</div>
+            <div class="sprite-meta">flipbook · 1x6</div>
+          </div>
+          <div class="sprite-card">
+            <div class="sprite-thumb"><img class="flipbook-frame" src="src/assets/ripple.png" alt="Ripple flipbook" onerror="this.parentElement.classList.add('fallback');this.parentElement.textContent='6f';this.remove()" /></div>
+            <div class="sprite-name">Ripple</div>
+            <div class="sprite-meta">flipbook · 1x6</div>
+          </div>
+        </div>
+      </div>
+
+      <details id="sec-flipbook-parser">
+        <summary>Complete Texture Inventory &amp; 16x?? Flipbook Auto-Parser</summary>
+        <div class="details-body">
+          <p style="color:var(--bs-text-muted);margin-top:0;">
+            Importing any vertical Minecraft flipbook strip whose width divides evenly into height (such as <code>16x64</code>, <code>16x112</code>, or <code>32x128</code>) automatically detects <code>columns = 1</code>, <code>rows = height / width</code>, and exact frame count via <code>parseFlipbookDimensions()</code>. Custom uploaded textures persist in your local <strong>Built-in Particle Textures</strong> inventory and write to disk automatically.
+          </p>
+          <div class="grid-2">
+            <div class="sub-tile">
+              <div class="tile-kicker">Single Textures (15)</div>
+              <p class="tile-desc">
+                <code>circle</code>, <code>crit</code>, <code>fire</code>, <code>fireplace_smoke</code>, <code>snowflake</code>, <code>soft_sparkle</code>, <code>spark</code>, <code>sparkle_shard</code>, <code>magic_orb</code>, <code>soft_glow</code>, <code>pixel_spark</code>, <code>smoke_puff</code>, <code>flame</code>, <code>star</code>, <code>block_shard</code>.
+              </p>
+            </div>
+            <div class="sub-tile">
+              <div class="tile-kicker">Flipbook Animations (18)</div>
+              <p class="tile-desc">
+                <code>bubble</code> (4f), <code>bubble_pop</code> (6f), <code>circling_flame</code> (3f), <code>crit_blood</code> (5f), <code>debris</code> (3f), <code>dust_puff</code> (5f), <code>flame</code> (3f), <code>geyser_fire</code> (3f), <code>glowing_light_large</code> (3f), <code>glowing_light_small</code> (3f), <code>light_glow</code> (8f), <code>out_in</code> (6f), <code>ripple</code> (6f), <code>smoke_dust</code> (7f), <code>smoke_puff</code> (6f), <code>spinning_flame</code> (4f), <code>spiral</code> (4f), <code>energy_pulse</code> (4x4).
+              </p>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- 08. DESKTOP ASSETS & MOBILE STORAGE -->
+    <section class="doc-section" id="sec-desktop-assets" data-scope="platform all">
+      <div class="section-head">
+        <h2><span class="num">08.</span>Desktop Installation <code>assets/</code> Folder &amp; Mobile Storage</h2>
+        <span class="section-scope">electron/main.cjs · fileSave.ts · electron-builder.yml</span>
+      </div>
+
+      <div class="card highlight">
+        <h3>Pre-Populated Desktop Assets Directory</h3>
+        <p>
+          Desktop releases (Windows NSIS installer, Windows Portable ZIP, macOS <code>.app</code>, Linux <code>.AppImage</code>/<code>.deb</code>) package and seed the <code>assets/</code> directory directly inside the executable installation folder—so all built-in sprites and example chains are immediately browsable on disk before importing any custom texture.
+        </p>
+
+        <div class="code-block">
+          <button type="button" class="copy-btn">Copy</button>
+          <pre>Blockstorm Studio/                      # Desktop executable installation root
+├── Blockstorm Studio.exe               # (or macOS Contents/ / Linux binary)
+└── assets/
+    ├── sprites/
+    │   ├── single/                     # All 15 single textures (+ thunder extras) as .png
+    │   └── flipbook/                   # All 18 flipbook strips & sheets as .png
+    ├── examples/                       # Example multi-stage .sandstorm.json chains
+    └── custom_imported_sprite.png      # Newly imported textures saved via IPC</pre>
+        </div>
+      </div>
+
+      <div class="card" id="sec-mobile-storage">
+        <h3>Cross-Platform File Persistence Matrix</h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Platform</th><th>Built-in Sprites &amp; Examples</th><th>Imported Custom Textures</th><th>Exported JSON Files</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Desktop (Electron)</strong></td>
+                <td>Exposed in <code>&lt;InstallDir&gt;/assets/sprites/</code> &amp; <code>examples/</code></td>
+                <td>Saved directly into <code>&lt;InstallDir&gt;/assets/&lt;name&gt;.png</code></td>
+                <td>Standard native download save dialog</td>
+              </tr>
+              <tr>
+                <td><strong>Android (Capacitor)</strong></td>
+                <td>Bundled inside APK WebView assets</td>
+                <td>Saved to private <code>AppData/textures/</code></td>
+                <td>Saved to <code>Downloads/Blockstorm/</code></td>
+              </tr>
+              <tr>
+                <td><strong>iOS (Capacitor)</strong></td>
+                <td>Bundled inside IPA WebView assets</td>
+                <td>Saved to app <code>AppData/textures/</code></td>
+                <td>Saved to <code>Documents/Blockstorm/</code></td>
+              </tr>
+              <tr>
+                <td><strong>Web / PWA</strong></td>
+                <td>Bundled static Vite assets + procedural canvas</td>
+                <td>Stored in-memory &amp; active session texture slots</td>
+                <td>Triggered browser file download</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 09. GLOBAL SETTINGS & CI -->
+    <section class="doc-section" id="sec-settings" data-scope="all platform">
+      <div class="section-head">
+        <h2><span class="num">09.</span>Global Settings, Video Capture &amp; Build Pipeline</h2>
+        <span class="section-scope">BlockstormSettingsModal.tsx · build-installers.yml</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Global Settings &amp; Parameter Unlocking</h3>
+          <p>
+            Configure project-wide rendering overrides in <strong>Settings</strong> (persisted in <code>localStorage</code>):
+          </p>
+          <ul style="margin:8px 0 0;padding-left:18px;color:var(--bs-text-muted);font-size:0.88rem;">
+            <li><strong>Emissive HDR Bloom</strong>: <code>Disable All</code> · <code>Preset Default</code> · <code>Enable All</code></li>
+            <li><strong>Glow Boost &amp; Bloom Weights</strong>: Continuous <code>0x</code>–<code>4x</code> global multipliers (up to <code>999x</code> unlocked)</li>
+            <li><strong>No Glow Override</strong>: Suppress or enforce emissive shader glow halos across all presets</li>
+            <li><strong>Unlock Parameters</strong>: Expands manual numeric spinboxes to <code>999</code> (and up to <code>10,000</code> for high-cap amounts) without disturbing slider ergonomics</li>
+          </ul>
+        </div>
+
+        <div class="card" id="sec-ci">
+          <h3>Local Commands &amp; Release Artifacts</h3>
+          <div class="code-block" style="margin-top:6px;">
+            <button type="button" class="copy-btn">Copy</button>
+            <pre># Development &amp; Typecheck
+npm install
+npm run dev
+npm run lint
+
+# Stage built-in sprites &amp; build production dist/
+npm run stage:assets
+npm run build
+
+# Run full Node test suite (100+ assertions)
+npx --yes tsx --test \
+  src/engine/particleEngine.test.ts \
+  src/engine/vfxEngine.test.ts \
+  src/engine/sandstormEngine.test.ts \
+  src/utils/mobileLayout.test.ts \
+  src/utils/viewportVisibility.test.ts</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="doc-footer">
+      <span>Blockstorm Studio · Technical &amp; Creator Documentation</span>
+      <span><a href="README.md">GitHub README</a> · <a href="#sec-overview">Back to Top</a></span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      const navFilter = document.getElementById('navFilter');
+      const navGroups = Array.from(document.querySelectorAll('#navTree .toc-group'));
+      const navLinks = Array.from(document.querySelectorAll('#navTree a'));
+      const sections = Array.from(document.querySelectorAll('main section.doc-section'));
+      const filterTabs = Array.from(document.querySelectorAll('.filter-tab'));
+      const expandAllBtn = document.getElementById('expandAllBtn');
+      const collapseAllBtn = document.getElementById('collapseAllBtn');
+      const mobileTocBtn = document.getElementById('mobileTocBtn');
+      const docSidebar = document.getElementById('docSidebar');
+
+      // Mobile drawer toggle
+      if (mobileTocBtn && docSidebar) {
+        mobileTocBtn.addEventListener('click', function () {
+          const isOpen = docSidebar.classList.toggle('open');
+          mobileTocBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        });
+      }
+
+      // Filter sidebar links by search query
+      if (navFilter) {
+        navFilter.addEventListener('input', function () {
+          const q = navFilter.value.trim().toLowerCase();
+          navGroups.forEach(function (group) {
+            const titleText = (group.querySelector('h3')?.textContent || '').toLowerCase();
+            const items = Array.from(group.querySelectorAll('li'));
+            let visibleCount = 0;
+            items.forEach(function (li) {
+              const linkText = (li.textContent || '').toLowerCase();
+              const match = !q || linkText.includes(q) || titleText.includes(q);
+              li.style.display = match ? '' : 'none';
+              if (match) visibleCount++;
+            });
+            group.style.display = visibleCount > 0 ? '' : 'none';
+          });
+        });
+      }
+
+      // Editor system filter tabs
+      filterTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          const scope = tab.getAttribute('data-filter') || 'all';
+          filterTabs.forEach(function (t) {
+            t.setAttribute('aria-pressed', t === tab ? 'true' : 'false');
+          });
+          sections.forEach(function (sec) {
+            const scopes = (sec.getAttribute('data-scope') || 'all').split(/\s+/);
+            const matches = scope === 'all' || scopes.includes(scope);
+            sec.classList.toggle('dimmed', !matches);
+          });
+        });
+      });
+
+      // Expand / Collapse all accordions
+      function setAllDetails(open) {
+        document.querySelectorAll('main details').forEach(function (d) {
+          d.open = open;
+        });
+      }
+      if (expandAllBtn) expandAllBtn.addEventListener('click', function () { setAllDetails(true); });
+      if (collapseAllBtn) collapseAllBtn.addEventListener('click', function () { setAllDetails(false); });
+
+      // Copy code buttons
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const pre = btn.parentElement && btn.parentElement.querySelector('pre');
+          if (!pre) return;
+          const text = pre.textContent || '';
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              const orig = btn.textContent;
+              btn.textContent = 'Copied';
+              setTimeout(function () { btn.textContent = orig; }, 1400);
+            }).catch(function () {});
+          }
+        });
+      });
+
+      // Scroll-spy active link
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            const id = entry.target.getAttribute('id');
+            if (!id) return;
+            navLinks.forEach(function (a) {
+              a.classList.toggle('active', a.getAttribute('href') === '#' + id);
+            });
+          });
+        }, { rootMargin: '-18% 0px -68% 0px', threshold: 0.01 });
+
+        sections.forEach(function (s) { observer.observe(s); });
+      }
+    })();
+  </script>
+</body>
+</html>

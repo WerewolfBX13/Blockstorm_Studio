@@ -12,6 +12,11 @@ files:
 extraMetadata:
   main: electron/main.cjs
 asar: true
+extraFiles:
+  - from: desktop-assets
+    to: assets
+    filter:
+      - "**/*"
 win:
   icon: src/assets/icon.png
   artifactName: Blockstorm-Studio-${version}-win-${arch}.${ext}

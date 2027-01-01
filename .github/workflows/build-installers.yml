@@ -79,6 +79,9 @@ jobs:
           name: blockstorm-web-dist
           path: dist
 
+      - name: Stage built-in sprites & examples for desktop assets folder
+        run: node scripts/stage-desktop-assets.mjs
+
       - name: Install Electron & electron-builder
         run: npm install --no-save electron electron-builder
 

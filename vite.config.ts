@@ -26,6 +26,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const stagedDesktopAssets = path.resolve(__dirname, 'desktop-assets');
+          const distBuiltinAssets = path.resolve(distDir, 'builtin-assets');
+          if (fs.existsSync(distDir) && fs.existsSync(stagedDesktopAssets)) {
+            fs.cpSync(stagedDesktopAssets, distBuiltinAssets, {recursive: true, force: true});
+          }
         },
       },
     ],

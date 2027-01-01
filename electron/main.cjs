@@ -21,6 +21,79 @@ function sanitizeTextureFilename(rawName, fallbackExt) {
   return `${stem}${fallbackExt}`;
 }
 
+function getInstallBaseDir() {
+  if (process.env.APPIMAGE) {
+    return path.dirname(process.env.APPIMAGE);
+  }
+  if (!app.isPackaged) {
+    return process.cwd();
+  }
+  const exeDir = path.dirname(process.execPath);
+  if (process.platform === 'darwin' && path.basename(exeDir) === 'MacOS') {
+    return path.resolve(exeDir, '..');
+  }
+  return exeDir;
+}
+
+async function resolveWritableAssetsDir() {
+  const preferred = path.resolve(getInstallBaseDir(), 'assets');
+  try {
+    await fs.promises.mkdir(preferred, { recursive: true });
+    await fs.promises.access(preferred, fs.constants.W_OK);
+    return preferred;
+  } catch {
+    const fallback = path.resolve(app.getPath('userData'), 'assets');
+    await fs.promises.mkdir(fallback, { recursive: true });
+    return fallback;
+  }
+}
+
+async function seedMissingFiles(srcDir, destDir) {
+  if (!fs.existsSync(srcDir)) return;
+  await fs.promises.mkdir(destDir, { recursive: true });
+  const entries = await fs.promises.readdir(srcDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      await seedMissingFiles(srcPath, destPath);
+    } else if (entry.isFile() && !fs.existsSync(destPath)) {
+      await fs.promises.copyFile(srcPath, destPath);
+    }
+  }
+}
+
+async function ensureDesktopAssetsFolder() {
+  const assetsDir = await resolveWritableAssetsDir();
+  await Promise.all([
+    fs.promises.mkdir(path.join(assetsDir, 'sprites', 'single'), { recursive: true }),
+    fs.promises.mkdir(path.join(assetsDir, 'sprites', 'flipbook'), { recursive: true }),
+    fs.promises.mkdir(path.join(assetsDir, 'examples'), { recursive: true }),
+  ]);
+
+  const builtinCandidates = [
+    path.join(__dirname, '..', 'dist', 'builtin-assets'),
+    path.join(__dirname, '..', 'desktop-assets'),
+  ];
+  for (const candidate of builtinCandidates) {
+    if (fs.existsSync(candidate)) {
+      await seedMissingFiles(candidate, assetsDir);
+      break;
+    }
+  }
+  return assetsDir;
+}
+
+ipcMain.handle('get-assets-dir', async () => {
+  return ensureDesktopAssetsFolder();
+});
+
+ipcMain.handle('open-assets-folder', async () => {
+  const assetsDir = await ensureDesktopAssetsFolder();
+  await shell.openPath(assetsDir);
+  return assetsDir;
+});
+
 ipcMain.handle('save-texture-asset', async (_event, payload) => {
   if (!payload || typeof payload !== 'object') {
     throw new Error('Invalid texture payload.');
@@ -38,10 +111,7 @@ ipcMain.handle('save-texture-asset', async (_event, payload) => {
   }
   const fallbackExt = ALLOWED_MIME_EXT[match[1]] || '.png';
   const safeName = sanitizeTextureFilename(filename, fallbackExt);
-  const assetsDir = path.resolve(
-    app.isPackaged ? path.dirname(process.execPath) : process.cwd(),
-    'assets'
-  );
+  const assetsDir = await ensureDesktopAssetsFolder();
   const targetPath = path.resolve(assetsDir, safeName);
   if (!targetPath.startsWith(assetsDir + path.sep)) {
     throw new Error('Invalid texture destination path.');
@@ -83,7 +153,12 @@ function createWindow() {
   win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  try {
+    await ensureDesktopAssetsFolder();
+  } catch {
+    // Non-fatal: window still launches if directory creation fails
+  }
   createWindow();
 
   app.on('activate', () => {
