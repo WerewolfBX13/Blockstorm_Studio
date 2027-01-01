@@ -4,7 +4,7 @@
   <img src="src/assets/icon.png" alt="Blockstorm Studio Icon" width="88" height="88" />
 </p>
 
-**Blockstorm Studio** is an offline-ready 3D particle and shader VFX designer for **Minecraft Bedrock Edition**, **Blockbench / Snowstorm**, and **Minecraft Java Edition** (NeoForge / Fabric / Forge). It unifies three interoperable particle systems—**Vanilla Particles**, **Blockstorm 3D Shader VFX**, and **Sandstorm Fluid & Sprite Physics**—inside one Three.js viewport with real-time hybrid event bridging.
+**Blockstorm Studio** is an offline 3D particle and shader VFX designer for **Minecraft Bedrock Edition**, **Warriors Of Multiverse**, **Blockbench / Snowstorm**, and **Minecraft Java Edition** (NeoForge / Fabric / Forge). It unifies three interoperable particle systems—**Vanilla Particles**, **Blockstorm 3D Shader VFX**, and **Sandstorm Fluid & Sprite Physics** inside a Three.js viewport with real-time hybrid event bridging.
 
 > Looking for the full interactive technical & UI specification? Open [`documentation_ref.html`](documentation_ref.html) in any browser.
 
